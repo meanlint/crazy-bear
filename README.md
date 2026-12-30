@@ -4,7 +4,7 @@
 
 **AI-Native Quant Cockpit for US Equities, Options & Commodities**
 
-*Precision-Dark Multi-Pane Terminal · Dual-Core Dexter + TradingAgents Engine · 3-Tier BYOK Model Router*
+*4 Dark & Light Financial Themes · Dual-Core Dexter + TradingAgents Engine · 3-Tier BYOK Model Router*
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-38bdf8.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-818cf8.svg)](https://www.python.org/)
@@ -31,7 +31,7 @@ All core market, options, SEC EDGAR, CFTC COT, FRED macro, Polymarket, and web s
 
 ## Key Highlights
 
-### 1. Precision-Dark Multi-Pane Cockpit (`apps/web`)
+### 1. Multi-Pane Quant Cockpit (`apps/web`)
 - **VS Code–Style Docking (`Dockview`)**: Drag, split, stack, or maximize any panel with **3 one-click tactical layouts** (`Short-Term Microstructure`, `Mid-Term Macro & Commodities`, `Long-Term SEC Deep Dive`).
 - **TradingView Lightweight Charts v5**: 60fps candlestick canvas with EMA20/50, VWAP, RSI14/ATR14/HV20, and live **Dealer GEX Call Wall / Put Wall / Zero-Gamma Flip** lines overlaid directly on price.
 - **Options GEX, WebGL 3D IV Surface & Payoff/IV Crush Lab**: Real-time Dealer Gamma Exposure, Max Pain, Unusual Options Activity (UOA), rotatable 3D implied volatility surface (`echarts-gl`), and an interactive multi-leg Black-Scholes simulator with live **Theta decay** and **IV Crush** sliders.
@@ -39,7 +39,7 @@ All core market, options, SEC EDGAR, CFTC COT, FRED macro, Polymarket, and web s
 - **Long-Term SEC EDGAR & Reverse-DCF**: Direct SEC `10-K / 10-Q / 8-K / Form 4` filing citations (`edgartools`), interactive WACC × Growth Reverse-DCF sensitivity heatmap, and personal **Thesis & Falsification Tracker**.
 - **Portfolio-Aware Risk Ledger**: Local SQLite ledger tracking stocks, multi-leg options, and commodities with live **SPY Beta-Weighted Delta, Daily Theta, Net Vega**, and **4 black-swan stress tests**.
 - **AI Opportunity Radar & `Cmd+K` Omni-Bar**: Screen 42+ liquid equities, ETFs, and commodities across 6 quantitative lenses—or describe what you want in natural language.
-- **Red-Up / Green-Down & US Green-Up / Red-Down**: One-click instant color convention toggle in the top pulse bar.
+- **4 Built-In Themes (Dark & Light) & Color Convention Toggle**: Switch instantly between **Obsidian** (Dark), **Carbon Gold** (Dark), **Daylight** (Crisp Light), and **FT Paper** (Warm Research Paper)—with live TradingView candlestick, ECharts, and WebGL 3D canvas re-theming—plus one-click Red-Up/Green-Down vs. US Green-Up/Red-Down switching.
 
 ### 2. Dual-Core Agentic Brain (`apps/engine`)
 - **Dexter Core (`agents/dexter_core/`)** — *Powers `Flagship`, `Balanced`, and `Fast` chat modes*:

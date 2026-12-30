@@ -14,6 +14,7 @@ import {
 import { Layers, Loader2, ShieldAlert, Swords, TrendingUp } from "lucide-react";
 import { api } from "@/lib/api";
 import { fmtCompact, fmtPct, getPalette, signBadgeClass, signColorClass } from "@/lib/format";
+import { getChartThemeTokens } from "@/lib/theme";
 import { useTerminalStore } from "@/store/terminalStore";
 
 const TIMEFRAMES = ["15M", "1H", "1D", "1W"] as const;
@@ -22,6 +23,7 @@ export function ChartPanel() {
   const {
     activeSymbol,
     colorMode,
+    theme,
     showGexOnChart,
     setShowGexOnChart,
     gexLevels,
@@ -65,29 +67,30 @@ export function ChartPanel() {
     if (!el || !data || !data.candles?.length) return;
 
     const pal = getPalette(colorMode);
+    const ct = getChartThemeTokens(theme);
     const chart = createChart(el, {
       width: el.clientWidth || 600,
       height: el.clientHeight || 360,
       layout: {
-        background: { type: ColorType.Solid, color: "#0b1019" },
-        textColor: "#8c9bb3",
+        background: { type: ColorType.Solid, color: ct.canvasBg },
+        textColor: ct.textColor,
         fontFamily: "'JetBrains Mono', monospace",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "rgba(148, 163, 184, 0.06)" },
-        horzLines: { color: "rgba(148, 163, 184, 0.06)" },
+        vertLines: { color: ct.gridLine },
+        horzLines: { color: ct.gridLine },
       },
       crosshair: {
-        vertLine: { color: "rgba(56, 189, 248, 0.4)", labelBackgroundColor: "#0f172a" },
-        horzLine: { color: "rgba(56, 189, 248, 0.4)", labelBackgroundColor: "#0f172a" },
+        vertLine: { color: "rgba(56, 189, 248, 0.45)", labelBackgroundColor: ct.crosshairLabelBg },
+        horzLine: { color: "rgba(56, 189, 248, 0.45)", labelBackgroundColor: ct.crosshairLabelBg },
       },
       rightPriceScale: {
-        borderColor: "rgba(148, 163, 184, 0.14)",
+        borderColor: ct.axisLine,
         scaleMargins: { top: 0.08, bottom: 0.22 },
       },
       timeScale: {
-        borderColor: "rgba(148, 163, 184, 0.14)",
+        borderColor: ct.axisLine,
         timeVisible: data.is_intraday,
         secondsVisible: false,
       },
@@ -202,7 +205,7 @@ export function ChartPanel() {
       chart.remove();
       chartRef.current = null;
     };
-  }, [data, colorMode, showEma, showVwap, showGexOnChart, gexLevels, activeSymbol]);
+  }, [data, colorMode, theme, showEma, showVwap, showGexOnChart, gexLevels, activeSymbol]);
 
   const quote = data?.quote;
   const ind = data?.indicators;

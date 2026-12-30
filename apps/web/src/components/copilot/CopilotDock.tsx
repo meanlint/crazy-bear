@@ -954,7 +954,7 @@ export function CopilotDock() {
               <button
                 onClick={() => sendMessage(input)}
                 disabled={!input.trim()}
-                className="flex items-center gap-1 px-3 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-600 text-slate-950 text-[11px] font-bold transition-colors cursor-pointer"
+                className="flex items-center gap-1 px-3 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-600 text-white text-[11px] font-bold transition-colors cursor-pointer"
               >
                 <Send className="w-3 h-3" /> 发送
               </button>

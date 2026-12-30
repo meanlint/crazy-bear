@@ -94,7 +94,7 @@ export function OpportunityRadarPanel() {
           <button
             type="submit"
             disabled={!demandInput.trim()}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 disabled:opacity-40 text-slate-950 font-bold text-[11px] shrink-0 cursor-pointer"
+            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 disabled:opacity-55 text-white font-bold text-[11px] shrink-0 cursor-pointer shadow-sm"
           >
             <Sparkles className="w-3.5 h-3.5" />
             AI 定制选标
@@ -200,7 +200,7 @@ export function OpportunityRadarPanel() {
                         </span>
                       </div>
                       {c.change_1d_pct !== 0 && (
-                        <span className={`text-[10px] ${signColorClass(c.change_1d_pct, colorMode)}`}>
+                        <span className={`text-[10.5px] font-semibold ${signColorClass(c.change_1d_pct, colorMode)}`}>
                           1D {fmtPct(c.change_1d_pct)}
                         </span>
                       )}

@@ -53,6 +53,7 @@ To unlock the **AI CIO Copilot**, **TradingAgents 5-Stage War Room**, and **Proa
   - `Long-Term SEC Deep Dive (长线 SEC 深研)`: SEC EDGAR filings, Reverse-DCF matrix & Thesis Tracker alongside long-term K-Line.
 - **Live Cross-Asset Tape**: Click any ticker (`SPX`, `NDX`, `VIX`, `US10Y`, `DXY`, `GOLD`, `WTI`, `COPPER`, `BTC`) to jump straight to it.
 - **Color Convention Toggle**: Click **`红涨绿跌`** / **`绿涨红跌`** anytime to flip between Chinese (Red Up / Green Down) and US (Green Up / Red Down) colors across all charts, candlesticks, GEX bars, and PnL tables.
+- **4-Theme Switcher (Dark & Light)**: Click the theme button next to the color toggle to switch between **Obsidian** (Dark), **Carbon Gold** (Dark), **Daylight** (Crisp Light), and **FT Paper** (Warm Light). All TradingView, ECharts, and WebGL 3D canvases redraw immediately, and your preference is persisted in `localStorage`.
 
 ### Global Command Palette (`Cmd+K` / `Ctrl+K`)
 Type any ticker (`TSLA`, `UNH`, `GC=F`, `CL=F`, `BTC-USD`) or slash command:
@@ -62,6 +63,7 @@ Type any ticker (`TSLA`, `UNH`, `GC=F`, `CL=F`, `BTC-USD`) or slash command:
 - `/cot` — Open Commodities Term Structure & CFTC COT
 - `/stress` — Run an AI portfolio hedge review
 - `/router` / `/briefing` — Open Model Router or Sentinel Morning Briefing
+- `/theme obsidian` | `midnight` | `daylight` | `paper` — Switch between Dark & Light terminal themes
 
 ### Docking & Copilot Expansion
 - Every panel tab in the left workspace can be **dragged, split side-by-side, stacked, or resized**.

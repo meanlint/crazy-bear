@@ -9,11 +9,13 @@ import {
   Flame,
   Gauge,
   LayoutGrid,
+  Palette,
   Search,
   Swords,
   TrendingUp,
   Zap,
 } from "lucide-react";
+import { THEMES } from "@/lib/theme";
 import { useTerminalStore } from "@/store/terminalStore";
 
 interface PaletteItem {
@@ -54,6 +56,7 @@ export function CommandPalette() {
     dispatchCopilotPrompt,
     setRouterModalOpen,
     setSentinelModalOpen,
+    setTheme,
   } = useTerminalStore();
 
   const [query, setQuery] = useState("");
@@ -212,6 +215,14 @@ export function CommandPalette() {
         icon: <LayoutGrid className="w-4 h-4 text-indigo-400" />,
         run: () => setActivePreset("long"),
       },
+      ...THEMES.map((t) => ({
+        id: `theme-${t.id}`,
+        group: "外观主题",
+        title: `/theme ${t.id} — 切换【${t.label} · ${t.enLabel}】主题`,
+        subtitle: t.desc,
+        icon: <Palette className="w-4 h-4 text-sky-400" />,
+        run: () => setTheme(t.id),
+      })),
     ];
 
     const symbolItems: PaletteItem[] = POPULAR_SYMBOLS.map((s) => ({
@@ -241,6 +252,7 @@ export function CommandPalette() {
     setSentinelModalOpen,
     setRouterModalOpen,
     setActivePreset,
+    setTheme,
   ]);
 
   if (!isCommandPaletteOpen) return null;

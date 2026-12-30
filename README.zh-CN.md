@@ -4,7 +4,7 @@
 
 **AI-Native 美股 · 期权 · 大宗商品量化投研驾驶舱**
 
-*金融精密暗黑自由分屏终端 · Dexter + TradingAgents 双核引擎 · 三级 BYOK 大模型动态路由*
+*4 套暗黑/亮色金融主题 · Dexter + TradingAgents 双核引擎 · 三级 BYOK 大模型动态路由*
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-38bdf8.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-818cf8.svg)](https://www.python.org/)
@@ -31,7 +31,7 @@
 
 ## 核心特性
 
-### 1. 金融精密暗黑多屏终端 (`apps/web`)
+### 1. 多主题自由分屏量化终端 (`apps/web`)
 - **VS Code 级自由停靠分屏 (`Dockview`)**：任意拖拽、合并标签、放大，内置三大作战预设一键切换：**⚡ 短线微结构** / **🌊 中线宏观大宗** / **🏔️ 长线 SEC 深研**。
 - **TradingView Lightweight Charts v5**：60fps 精密 K 线 + EMA20/50 + VWAP + RSI14/ATR14/HV20，支持在 K 线主图上直接叠加做市商 **Call Wall / Put Wall / Zero-Gamma Flip** 水平线。
 - **期权 GEX / WebGL 3D 曲面 / Payoff & IV Crush 实验室**：实时计算做市商 Gamma 敞口、Max Pain、异动大单扫描（UOA）、可 360° 旋转的 WebGL 3D 隐含波动率曲面，以及带 **时间流逝 (Theta)** 与 **IV Crush 滑块** 的多腿 Black-Scholes 模拟器。
@@ -39,7 +39,7 @@
 - **长线 SEC EDGAR 溯源与 Reverse-DCF**：基于 `edgartools` 直连 SEC 官方 `10-K / 10-Q / 8-K / Form 4` 可点击索引、可调 WACC × 增速的 Reverse-DCF 敏感性热力图，以及个人 **投资逻辑与证伪红线追踪器（Thesis Tracker）**。
 - **持仓感知风险账本**：本地 SQLite 账本实时核算正股、多腿期权与大宗仓位的 **SPY Beta-Weighted Delta、每日 Theta、Net Vega** 以及四大黑天鹅场景压力测试。
 - **AI 机会雷达 & `Cmd+K` 全局指令棒**：6 大量化战法实时批量扫描 42+ 高流动性跨资产池，或直接用自然语言提需求让 AI 主动选标。
-- **默认红涨绿跌**：顶部脉搏栏支持一键切换「红涨绿跌 / 美股绿涨红跌」；右侧 AI 副驾驶支持标准 / 58% 宽屏 / 100% 全屏沉浸缩放与多会话本地持久化。
+- **4 套内置金融主题（亮色 + 暗色）与红涨绿跌切换**：顶部一键切换 **精密暗黑 / 炭黑金终端 / 清透亮白 / 暖纸研报**，TradingView K 线与 ECharts/3D 曲面实时同步重绘并持久记忆；默认「红涨绿跌」支持一键切回美股「绿涨红跌」；右侧 AI 副驾驶支持标准 / 58% 宽屏 / 100% 全屏沉浸缩放与多会话本地持久化。
 
 ### 2. Dexter × TradingAgents 双核多智能体大脑 (`apps/engine`)
 - **Dexter 自主研究内核 (`agents/dexter_core/`)** —— *驱动 `旗舰` / `均衡` / `极速` 对话模式*：

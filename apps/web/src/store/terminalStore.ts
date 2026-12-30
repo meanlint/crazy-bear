@@ -1,10 +1,12 @@
 import { create } from "zustand";
+import type { ThemeId } from "@/lib/theme";
 
 export type ColorMode = "cn" | "us"; // cn = 红涨绿跌 (default), us = 绿涨红跌
 export type WorkspacePreset = "short" | "medium" | "long";
 export type CopilotMode = "flagship" | "balanced" | "debate" | "sentinel";
 export type HorizonMode = "auto" | "short" | "medium" | "long";
 export type CopilotSizeMode = "normal" | "wide" | "maximized";
+export type { ThemeId };
 
 export interface OptionLeg {
   type: "call" | "put";
@@ -35,6 +37,7 @@ interface TerminalState {
   activeSymbol: string;
   activeCommodity: string;
   colorMode: ColorMode;
+  theme: ThemeId;
   activePreset: WorkspacePreset;
   showGexOnChart: boolean;
   gexLevels: GexLevelsOverlay | null;
@@ -67,6 +70,7 @@ interface TerminalState {
   setActiveSymbol: (symbol: string) => void;
   setActiveCommodity: (commodity: string) => void;
   toggleColorMode: () => void;
+  setTheme: (theme: ThemeId) => void;
   setActivePreset: (preset: WorkspacePreset) => void;
   setShowGexOnChart: (show: boolean) => void;
   setGexLevels: (levels: GexLevelsOverlay | null) => void;
@@ -102,6 +106,7 @@ export const useTerminalStore = create<TerminalState>((set) => ({
   activeSymbol: "NVDA",
   activeCommodity: "CL",
   colorMode: "cn",
+  theme: "obsidian",
   activePreset: "short",
   showGexOnChart: true,
   gexLevels: null,
@@ -138,6 +143,23 @@ export const useTerminalStore = create<TerminalState>((set) => ({
         document.documentElement.setAttribute("data-color-mode", next);
       }
       return { colorMode: next };
+    }),
+  setTheme: (theme) =>
+    set(() => {
+      if (typeof document !== "undefined") {
+        document.documentElement.setAttribute("data-theme", theme);
+        const isLight = theme === "daylight" || theme === "paper";
+        document.documentElement.classList.toggle("dark", !isLight);
+        document.documentElement.classList.toggle("light", isLight);
+      }
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("crazybear_theme_v1", theme);
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return { theme };
     }),
   setActivePreset: (preset) => set({ activePreset: preset }),
   setShowGexOnChart: (show) => set({ showGexOnChart: show }),

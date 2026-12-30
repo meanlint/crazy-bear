@@ -15,12 +15,14 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { fmtCompact, fmtSignedUsd, fmtUsd, getPalette, signColorClass } from "@/lib/format";
+import { getChartThemeTokens } from "@/lib/theme";
 import { useTerminalStore, type OptionLeg } from "@/store/terminalStore";
 
 export function OptionsLabPanel() {
   const {
     activeSymbol,
     colorMode,
+    theme,
     setGexLevels,
     activeOptionsTab,
     setActiveOptionsTab,
@@ -113,6 +115,7 @@ export function OptionsLabPanel() {
   useEffect(() => {
     if (activeOptionsTab !== "gex" || !gexChartRef.current || !intel?.gex_profile?.length) return;
     const pal = getPalette(colorMode);
+    const ct = getChartThemeTokens(theme);
     const chart = echarts.init(gexChartRef.current);
 
     const profile = intel.gex_profile;
@@ -125,15 +128,15 @@ export function OptionsLabPanel() {
       backgroundColor: "transparent",
       tooltip: {
         trigger: "axis",
-        backgroundColor: "#0f172a",
-        borderColor: "rgba(148,163,184,0.25)",
-        textStyle: { color: "#e2e8f0", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        textStyle: { color: ct.tooltipText, fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
         axisPointer: { type: "shadow" },
       },
       legend: {
         top: 2,
         right: 8,
-        textStyle: { color: "#94a3b8", fontSize: 10 },
+        textStyle: { color: ct.textColor, fontSize: 10 },
         itemWidth: 10,
         itemHeight: 8,
       },
@@ -141,15 +144,15 @@ export function OptionsLabPanel() {
       xAxis: {
         type: "category",
         data: strikes,
-        axisLine: { lineStyle: { color: "rgba(148,163,184,0.2)" } },
-        axisLabel: { color: "#8c9bb3", fontSize: 10, fontFamily: "JetBrains Mono, monospace" },
+        axisLine: { lineStyle: { color: ct.axisLine } },
+        axisLabel: { color: ct.textColor, fontSize: 10, fontFamily: "JetBrains Mono, monospace" },
       },
       yAxis: {
         type: "value",
         name: "$M / 1%",
-        nameTextStyle: { color: "#64748b", fontSize: 10 },
-        splitLine: { lineStyle: { color: "rgba(148,163,184,0.08)" } },
-        axisLabel: { color: "#8c9bb3", fontSize: 10, fontFamily: "JetBrains Mono, monospace" },
+        nameTextStyle: { color: ct.mutedText, fontSize: 10 },
+        splitLine: { lineStyle: { color: ct.gridLine } },
+        axisLabel: { color: ct.textColor, fontSize: 10, fontFamily: "JetBrains Mono, monospace" },
       },
       series: [
         {
@@ -173,8 +176,8 @@ export function OptionsLabPanel() {
           symbol: "circle",
           symbolSize: 4,
           data: netGex,
-          lineStyle: { color: "#38bdf8", width: 2 },
-          itemStyle: { color: "#38bdf8" },
+          lineStyle: { color: ct.accentPrimary, width: 2 },
+          itemStyle: { color: ct.accentPrimary },
         },
       ],
     });
@@ -185,7 +188,7 @@ export function OptionsLabPanel() {
       ro.disconnect();
       chart.dispose();
     };
-  }, [activeOptionsTab, intel, colorMode, loading]);
+  }, [activeOptionsTab, intel, colorMode, theme, loading]);
 
   // Render Tab 2: WebGL 3D Implied Volatility Surface (echarts-gl)
   useEffect(() => {
@@ -199,6 +202,7 @@ export function OptionsLabPanel() {
       if (cancelled || !surfaceChartRef.current) return;
       chart = echarts.init(surfaceChartRef.current);
       const surf = intel.iv_surface;
+      const ct = getChartThemeTokens(theme);
       const ivs = surf.points.map((p: number[]) => p[2]);
       const minIv = Math.max(5, Math.floor(Math.min(...ivs) - 2));
       const maxIv = Math.ceil(Math.max(...ivs) + 2);
@@ -206,9 +210,9 @@ export function OptionsLabPanel() {
       chart.setOption({
         backgroundColor: "transparent",
         tooltip: {
-          backgroundColor: "#0f172a",
-          borderColor: "rgba(56,189,248,0.35)",
-          textStyle: { color: "#e2e8f0", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
+          backgroundColor: ct.tooltipBg,
+          borderColor: ct.tooltipBorder,
+          textStyle: { color: ct.tooltipText, fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
           formatter: (params: any) => {
             const [eIdx, sIdx, ivVal] = params.value;
             return `到期: <b>${surf.expiries[eIdx] || eIdx}</b><br/>行权价: <b>$${surf.strikes[sIdx] || sIdx}</b><br/>隐含波动率 IV: <b>${ivVal}%</b>`;
@@ -223,7 +227,7 @@ export function OptionsLabPanel() {
           top: 16,
           itemWidth: 10,
           itemHeight: 110,
-          textStyle: { color: "#94a3b8", fontSize: 10 },
+          textStyle: { color: ct.textColor, fontSize: 10 },
           inRange: {
             color: ["#1e3a8a", "#0284c7", "#38bdf8", "#a855f7", "#f43f5e", "#f59e0b"],
           },
@@ -232,24 +236,24 @@ export function OptionsLabPanel() {
           type: "category",
           name: "到期日",
           data: surf.expiries,
-          axisLine: { lineStyle: { color: "#475569" } },
-          axisLabel: { color: "#94a3b8", fontSize: 9 },
-          nameTextStyle: { color: "#cbd5e1", fontSize: 10 },
+          axisLine: { lineStyle: { color: ct.axisLine } },
+          axisLabel: { color: ct.textColor, fontSize: 9 },
+          nameTextStyle: { color: ct.textColor, fontSize: 10 },
         },
         yAxis3D: {
           type: "category",
           name: "行权价 ($)",
           data: surf.strikes.map((s: number) => `$${s}`),
-          axisLine: { lineStyle: { color: "#475569" } },
-          axisLabel: { color: "#94a3b8", fontSize: 9 },
-          nameTextStyle: { color: "#cbd5e1", fontSize: 10 },
+          axisLine: { lineStyle: { color: ct.axisLine } },
+          axisLabel: { color: ct.textColor, fontSize: 9 },
+          nameTextStyle: { color: ct.textColor, fontSize: 10 },
         },
         zAxis3D: {
           type: "value",
           name: "IV (%)",
-          axisLine: { lineStyle: { color: "#475569" } },
-          axisLabel: { color: "#94a3b8", fontSize: 9 },
-          nameTextStyle: { color: "#cbd5e1", fontSize: 10 },
+          axisLine: { lineStyle: { color: ct.axisLine } },
+          axisLabel: { color: ct.textColor, fontSize: 9 },
+          nameTextStyle: { color: ct.textColor, fontSize: 10 },
         },
         grid3D: {
           boxWidth: 92,
@@ -289,12 +293,13 @@ export function OptionsLabPanel() {
       ro?.disconnect();
       chart?.dispose();
     };
-  }, [activeOptionsTab, intel, loading]);
+  }, [activeOptionsTab, intel, theme, loading]);
 
   // Render Tab 3: Interactive Payoff & IV Crush Curve (Value X-axis for exact numeric precision)
   useEffect(() => {
     if (activeOptionsTab !== "payoff" || loading || !payoffChartRef.current || !simResult?.curve?.prices?.length) return;
     const pal = getPalette(colorMode);
+    const ct = getChartThemeTokens(theme);
     const chart = echarts.init(payoffChartRef.current);
 
     const { prices, expiry_pnl, dynamic_pnl } = simResult.curve;
@@ -305,9 +310,9 @@ export function OptionsLabPanel() {
       backgroundColor: "transparent",
       tooltip: {
         trigger: "axis",
-        backgroundColor: "#0f172a",
-        borderColor: "rgba(56,189,248,0.35)",
-        textStyle: { color: "#e2e8f0", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        textStyle: { color: ct.tooltipText, fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
         formatter: (params: any) => {
           if (!Array.isArray(params) || !params.length) return "";
           const px = params[0]?.value?.[0];
@@ -322,17 +327,17 @@ export function OptionsLabPanel() {
       legend: {
         top: 0,
         right: 8,
-        textStyle: { color: "#94a3b8", fontSize: 10 },
+        textStyle: { color: ct.textColor, fontSize: 10 },
       },
       grid: { top: 28, left: 58, right: 20, bottom: 26 },
       xAxis: {
         type: "value",
         min: "dataMin",
         max: "dataMax",
-        axisLine: { lineStyle: { color: "rgba(148,163,184,0.2)" } },
-        splitLine: { lineStyle: { color: "rgba(148,163,184,0.05)" } },
+        axisLine: { lineStyle: { color: ct.axisLine } },
+        splitLine: { lineStyle: { color: ct.gridLine } },
         axisLabel: {
-          color: "#8c9bb3",
+          color: ct.textColor,
           fontSize: 10,
           fontFamily: "JetBrains Mono, monospace",
           formatter: (v: number) => `$${v.toFixed(0)}`,
@@ -340,9 +345,9 @@ export function OptionsLabPanel() {
       },
       yAxis: {
         type: "value",
-        splitLine: { lineStyle: { color: "rgba(148,163,184,0.08)" } },
+        splitLine: { lineStyle: { color: ct.gridLine } },
         axisLabel: {
-          color: "#8c9bb3",
+          color: ct.textColor,
           fontSize: 10,
           fontFamily: "JetBrains Mono, monospace",
           formatter: (v: number) => `$${v}`,
@@ -369,8 +374,8 @@ export function OptionsLabPanel() {
           smooth: true,
           showSymbol: false,
           data: dynamicPairs,
-          lineStyle: { color: "#38bdf8", width: 2, type: "dashed" },
-          itemStyle: { color: "#38bdf8" },
+          lineStyle: { color: ct.accentPrimary, width: 2, type: "dashed" },
+          itemStyle: { color: ct.accentPrimary },
           markLine: {
             silent: true,
             symbol: "none",
@@ -378,12 +383,12 @@ export function OptionsLabPanel() {
             data: [
               {
                 xAxis: Number(simResult.spot),
-                lineStyle: { color: "#38bdf8", type: "dashed", width: 1.2 },
-                label: { formatter: `现价 $${simResult.spot}`, color: "#38bdf8", fontSize: 10, position: "insideEndTop" },
+                lineStyle: { color: ct.accentPrimary, type: "dashed", width: 1.2 },
+                label: { formatter: `现价 $${simResult.spot}`, color: ct.accentPrimary, fontSize: 10, position: "insideEndTop" },
               },
               {
                 yAxis: 0,
-                lineStyle: { color: "rgba(148,163,184,0.38)", type: "solid", width: 1 },
+                lineStyle: { color: ct.axisLine, type: "solid", width: 1 },
                 label: { show: false },
               },
             ],
@@ -398,7 +403,7 @@ export function OptionsLabPanel() {
       ro.disconnect();
       chart.dispose();
     };
-  }, [activeOptionsTab, simResult, colorMode, dteElapsed, ivShift, loading]);
+  }, [activeOptionsTab, simResult, colorMode, theme, dteElapsed, ivShift, loading]);
 
   const handleAddStrategyToPortfolio = useCallback(async () => {
     if (!intel?.symbol || !simResult?.legs?.length) return;

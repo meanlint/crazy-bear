@@ -92,13 +92,14 @@ crazybear/
 │       ├── next.config.ts                   # Proxies `/api/engine/*` -> `http://127.0.0.1:8765/api/*`
 │       └── src/
 │           ├── app/
-│           │   ├── globals.css              # Obsidian theme tokens, Red-Up/Green-Down CSS vars, Dockview skin
+│           │   ├── globals.css              # 4-theme CSS variables (Obsidian/Midnight/Daylight/Paper) & Dockview skin
 │           │   ├── layout.tsx               # Inter + JetBrains Mono fonts & metadata
 │           │   └── page.tsx                 # Top bar + DockWorkspace + resizable/expandable CopilotDock
-│           ├── store/terminalStore.ts       # Global Zustand state (activeSymbol, presets, colorMode, UI sync)
+│           ├── store/terminalStore.ts       # Global Zustand state (activeSymbol, presets, theme, colorMode, UI sync)
 │           ├── lib/
 │           │   ├── api.ts                   # Typed REST client + Direct SSE parser (`:8765/api/copilot/stream`)
-│           │   └── format.ts                # Red/Green palette helpers & tabular number formatters
+│           │   ├── format.ts                # Red/Green palette helpers & tabular number formatters
+│           │   └── theme.ts                 # 4-theme registry & live TradingView/ECharts canvas color tokens
 │           └── components/
 │               ├── TopPulseBar.tsx          # Macro tape, presets, portfolio HUD, color toggle, modal triggers
 │               ├── DockWorkspace.tsx        # Dockview layout manager + 3 tactical presets

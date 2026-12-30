@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { fmtCompact, signColorClass } from "@/lib/format";
+import { getChartThemeTokens } from "@/lib/theme";
 import { useTerminalStore } from "@/store/terminalStore";
 
 const COMMODITY_TABS = [
@@ -25,7 +26,7 @@ const COMMODITY_TABS = [
 ];
 
 export function CommoditiesMacroPanel() {
-  const { activeCommodity, setActiveCommodity, setActiveSymbol, colorMode, dispatchCopilotPrompt } =
+  const { activeCommodity, setActiveCommodity, setActiveSymbol, colorMode, theme, dispatchCopilotPrompt } =
     useTerminalStore();
 
   const [dash, setDash] = useState<any>(null);
@@ -59,31 +60,32 @@ export function CommoditiesMacroPanel() {
   // Render Futures Term Structure Curve
   useEffect(() => {
     if (!curveRef.current || !dash?.term_structure?.curve?.length) return;
+    const ct = getChartThemeTokens(theme);
     const chart = echarts.init(curveRef.current);
     const pts = dash.term_structure.curve;
     const isBack = dash.term_structure.annualized_roll_yield_pct > 0;
-    const lineColor = isBack ? "#f59e0b" : "#38bdf8";
+    const lineColor = isBack ? ct.accentAmber : ct.accentPrimary;
 
     chart.setOption({
       backgroundColor: "transparent",
       tooltip: {
         trigger: "axis",
-        backgroundColor: "#0f172a",
-        borderColor: "rgba(148,163,184,0.25)",
-        textStyle: { color: "#e2e8f0", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        textStyle: { color: ct.tooltipText, fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
       },
       grid: { top: 20, left: 48, right: 16, bottom: 24 },
       xAxis: {
         type: "category",
         data: pts.map((p: any) => p.label),
-        axisLine: { lineStyle: { color: "rgba(148,163,184,0.2)" } },
-        axisLabel: { color: "#8c9bb3", fontSize: 10, fontFamily: "JetBrains Mono, monospace" },
+        axisLine: { lineStyle: { color: ct.axisLine } },
+        axisLabel: { color: ct.textColor, fontSize: 10, fontFamily: "JetBrains Mono, monospace" },
       },
       yAxis: {
         type: "value",
         scale: true,
-        splitLine: { lineStyle: { color: "rgba(148,163,184,0.08)" } },
-        axisLabel: { color: "#8c9bb3", fontSize: 10, fontFamily: "JetBrains Mono, monospace" },
+        splitLine: { lineStyle: { color: ct.gridLine } },
+        axisLabel: { color: ct.textColor, fontSize: 10, fontFamily: "JetBrains Mono, monospace" },
       },
       series: [
         {
@@ -96,7 +98,7 @@ export function CommoditiesMacroPanel() {
           itemStyle: { color: lineColor },
           areaStyle: {
             color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: isBack ? "rgba(245,158,11,0.25)" : "rgba(56,189,248,0.25)" },
+              { offset: 0, color: isBack ? "rgba(245,158,11,0.22)" : "rgba(2,132,199,0.2)" },
               { offset: 1, color: "rgba(0,0,0,0)" },
             ]),
           },
@@ -109,11 +111,12 @@ export function CommoditiesMacroPanel() {
       ro.disconnect();
       chart.dispose();
     };
-  }, [dash, loading]);
+  }, [dash, loading, theme]);
 
   // Render CFTC COT 52W Positioning History
   useEffect(() => {
     if (loading || !cotRef.current || !dash?.cot?.series?.length) return;
+    const ct = getChartThemeTokens(theme);
     const chart = echarts.init(cotRef.current);
     const s = dash.cot.series;
 
@@ -121,23 +124,23 @@ export function CommoditiesMacroPanel() {
       backgroundColor: "transparent",
       tooltip: {
         trigger: "axis",
-        backgroundColor: "#0f172a",
-        borderColor: "rgba(148,163,184,0.25)",
-        textStyle: { color: "#e2e8f0", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
+        backgroundColor: ct.tooltipBg,
+        borderColor: ct.tooltipBorder,
+        textStyle: { color: ct.tooltipText, fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
       },
-      legend: { top: 0, left: 0, textStyle: { color: "#94a3b8", fontSize: 10 }, itemWidth: 12, itemGap: 10 },
+      legend: { top: 0, left: 0, textStyle: { color: ct.textColor, fontSize: 10 }, itemWidth: 12, itemGap: 10 },
       grid: { top: 34, left: 50, right: 12, bottom: 22 },
       xAxis: {
         type: "category",
         data: s.map((x: any) => x.date.slice(2)),
-        axisLine: { lineStyle: { color: "rgba(148,163,184,0.2)" } },
-        axisLabel: { color: "#8c9bb3", fontSize: 9.5, fontFamily: "JetBrains Mono, monospace" },
+        axisLine: { lineStyle: { color: ct.axisLine } },
+        axisLabel: { color: ct.textColor, fontSize: 9.5, fontFamily: "JetBrains Mono, monospace" },
       },
       yAxis: {
         type: "value",
-        splitLine: { lineStyle: { color: "rgba(148,163,184,0.08)" } },
+        splitLine: { lineStyle: { color: ct.gridLine } },
         axisLabel: {
-          color: "#8c9bb3",
+          color: ct.textColor,
           fontSize: 9.5,
           fontFamily: "JetBrains Mono, monospace",
           formatter: (v: number) => `${(v / 1000).toFixed(0)}k`,
@@ -150,7 +153,7 @@ export function CommoditiesMacroPanel() {
           smooth: true,
           showSymbol: false,
           data: s.map((x: any) => x.mm_net),
-          lineStyle: { color: "#f59e0b", width: 2 },
+          lineStyle: { color: ct.accentAmber, width: 2 },
         },
         {
           name: "商业套保 (Comm)",
@@ -158,7 +161,7 @@ export function CommoditiesMacroPanel() {
           smooth: true,
           showSymbol: false,
           data: s.map((x: any) => x.prod_net),
-          lineStyle: { color: "#818cf8", width: 1.5, type: "dashed" },
+          lineStyle: { color: ct.accentSecondary, width: 1.5, type: "dashed" },
         },
       ],
     });
@@ -168,7 +171,7 @@ export function CommoditiesMacroPanel() {
       ro.disconnect();
       chart.dispose();
     };
-  }, [dash, loading]);
+  }, [dash, loading, theme]);
 
   const ts = dash?.term_structure;
   const cot = dash?.cot;

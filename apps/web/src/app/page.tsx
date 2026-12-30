@@ -10,13 +10,27 @@ import { TopPulseBar } from "@/components/TopPulseBar";
 import { useTerminalStore } from "@/store/terminalStore";
 
 export default function CrazyBearTerminalPage() {
-  const { colorMode, copilotCollapsed, copilotSizeMode, setCopilotSizeMode } = useTerminalStore();
+  const { colorMode, theme, setTheme, copilotCollapsed, copilotSizeMode, setCopilotSizeMode } = useTerminalStore();
   const [copilotWidth, setCopilotWidth] = useState(420);
   const draggingRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-color-mode", colorMode);
   }, [colorMode]);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("crazybear_theme_v1");
+      if (saved === "obsidian" || saved === "midnight" || saved === "daylight" || saved === "paper") {
+        setTheme(saved);
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setTheme(theme);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {

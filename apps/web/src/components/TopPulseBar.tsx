@@ -1,22 +1,27 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
   Bell,
+  Check,
   Command,
   Compass,
   Cpu,
   Flame,
   Layers,
+  Moon,
   Mountain,
+  Palette,
   PanelRightClose,
   PanelRightOpen,
   SlidersHorizontal,
+  Sun,
   Waves,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { fmtPct, fmtSignedUsd, signColorClass } from "@/lib/format";
+import { isLightTheme, THEMES } from "@/lib/theme";
 import { useTerminalStore, type WorkspacePreset } from "@/store/terminalStore";
 
 interface MacroItem {
@@ -40,6 +45,8 @@ export function TopPulseBar() {
     setActiveSymbol,
     colorMode,
     toggleColorMode,
+    theme,
+    setTheme,
     activePreset,
     setActivePreset,
     portfolioTotals,
@@ -53,6 +60,18 @@ export function TopPulseBar() {
   } = useTerminalStore();
 
   const [pulse, setPulse] = useState<MacroItem[]>([]);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const themeRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (themeRef.current && !themeRef.current.contains(e.target as Node)) {
+        setThemeOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -204,6 +223,74 @@ export function TopPulseBar() {
           />
           <span className="font-medium">{colorMode === "cn" ? "红涨绿跌" : "绿涨红跌"}</span>
         </button>
+
+        {/* Multi-Theme Switcher (Obsidian / Carbon Gold / Daylight / FT Paper) */}
+        <div ref={themeRef} className="relative">
+          <button
+            onClick={() => setThemeOpen((v) => !v)}
+            className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-[11px] text-slate-300 transition-colors cursor-pointer"
+            title="切换多套暗色 / 亮色主题"
+          >
+            {isLightTheme(theme) ? (
+              <Sun className="w-3.5 h-3.5 text-amber-400" />
+            ) : (
+              <Moon className="w-3.5 h-3.5 text-sky-400" />
+            )}
+            <span className="hidden xl:inline font-medium">
+              {THEMES.find((t) => t.id === theme)?.label || "主题"}
+            </span>
+          </button>
+
+          {themeOpen && (
+            <div className="absolute right-0 top-9 w-64 rounded-xl bg-[#0b101b] border border-slate-700/90 shadow-2xl p-2 z-50 space-y-1">
+              <div className="px-2 py-1 flex items-center justify-between text-[10.5px] text-slate-400 border-b border-slate-800/80">
+                <span className="flex items-center gap-1.5 font-semibold text-slate-200">
+                  <Palette className="w-3 h-3 text-sky-400" /> 终端外观主题
+                </span>
+                <span>暗色 / 亮色</span>
+              </div>
+              {THEMES.map((t) => {
+                const active = theme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => {
+                      setTheme(t.id);
+                      setThemeOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                      active
+                        ? "bg-sky-500/15 border border-sky-500/40"
+                        : "hover:bg-slate-800/70 border border-transparent"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex items-center -space-x-1 shrink-0">
+                        {t.swatches.map((hex, i) => (
+                          <span
+                            key={i}
+                            className="w-3.5 h-3.5 rounded-full border border-slate-500/40"
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11.5px] font-semibold text-slate-100 flex items-center gap-1.5">
+                          <span>{t.label}</span>
+                          <span className="text-[9px] px-1 rounded bg-slate-800 text-slate-400 uppercase">
+                            {t.mode === "light" ? "亮" : "暗"}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate">{t.desc}</div>
+                      </div>
+                    </div>
+                    {active && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         {/* AI Radar Opportunity Discovery Shortcut */}
         <button

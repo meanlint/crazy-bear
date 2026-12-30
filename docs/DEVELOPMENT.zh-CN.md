@@ -92,13 +92,14 @@ crazybear/
 │       ├── next.config.ts                   # 反向代理 `/api/engine/*` -> `http://127.0.0.1:8765/api/*`
 │       └── src/
 │           ├── app/
-│           │   ├── globals.css              # 黑曜石主题色变量、红涨绿跌变量、Dockview 皮肤
+│           │   ├── globals.css              # 4 套亮/暗主题色变量、红涨绿跌变量与 Dockview 皮肤
 │           │   ├── layout.tsx               # Inter + JetBrains Mono 字体与页面元信息
 │           │   └── page.tsx                 # 顶栏 + DockWorkspace + 可拖拽/放大 CopilotDock
-│           ├── store/terminalStore.ts       # 全局 Zustand 状态（焦点标的、预设、涨跌色、AI/UI 联动）
+│           ├── store/terminalStore.ts       # 全局 Zustand 状态（焦点标的、预设、主题、涨跌色、AI/UI 联动）
 │           ├── lib/
 │           │   ├── api.ts                   # REST 客户端 + 直连 `:8765` 的 SSE 解析器
-│           │   └── format.ts                # 红涨绿跌调色板与等宽数字格式化
+│           │   ├── format.ts                # 红涨绿跌调色板与等宽数字格式化
+│           │   └── theme.ts                 # 4 套主题注册表与 TradingView / ECharts 图表画布配色 Token
 │           └── components/
 │               ├── TopPulseBar.tsx          # 全球脉搏、布局切换、组合 HUD、涨跌色切换、弹窗入口
 │               ├── DockWorkspace.tsx        # Dockview 停靠布局管理器与 3 套预设
