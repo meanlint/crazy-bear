@@ -20,8 +20,8 @@ This document is designed so you can clone **CrazyBear Terminal** on a fresh mac
 
 ### Clone & Install
 ```bash
-git clone https://github.com/meanlint/crazybear.git
-cd crazybear
+git clone https://github.com/meanlint/crazy-bear.git
+cd crazy-bear
 
 # 1. Backend Python 3.12 virtual environment
 cd apps/engine

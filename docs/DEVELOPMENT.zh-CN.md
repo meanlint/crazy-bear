@@ -20,8 +20,8 @@
 
 ### 克隆并安装依赖
 ```bash
-git clone https://github.com/meanlint/crazybear.git
-cd crazybear
+git clone https://github.com/meanlint/crazy-bear.git
+cd crazy-bear
 
 # 1. 安装后端 Python 3.12 依赖
 cd apps/engine
@@ -65,7 +65,7 @@ crazybear/
 │   │   └── src/crazybear_engine/
 │   │       ├── main.py                      # FastAPI 路由入口（REST + SSE 流）
 │   │       ├── storage.py                   # SQLite 表结构与读写（设置/持仓/逻辑/花费/哨兵告警）
-│   │       ├── services/                    # 100% 确定性量化与数据层（不含 LLM 调用）
+│   │       ├── services/                    # 确定性量化与数据层（不含 LLM 调用）
 │   │       │   ├── market_data.py           # 全球脉搏、OHLCV K线、EMA/VWAP/RSI/ATR、新闻
 │   │       │   ├── options_quant.py         # 向量化 Black-Scholes、GEX/Flip/Wall、3D IV、UOA、Payoff
 │   │       │   ├── commodities.py           # 期货期限结构、CFTC COT 多年百分位、FRED、EIA

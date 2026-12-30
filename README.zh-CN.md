@@ -2,7 +2,7 @@
 
 # CrazyBear Terminal
 
-**新一代 AI-Native 美股 · 期权 · 大宗商品个人对冲基金作战驾驶舱**
+**AI-Native 美股 · 期权 · 大宗商品量化投研驾驶舱**
 
 *金融精密暗黑自由分屏终端 · Dexter + TradingAgents 双核引擎 · 三级 BYOK 大模型动态路由*
 
@@ -23,7 +23,7 @@
 
 **CrazyBear Terminal** 是一套本地优先、由最新大模型主导的个人量化投研与交易辅助操作系统，覆盖 **美股正股**、**美股期权** 与 **大宗商品（期货/ETF）**，严格区分并兼顾 **短线、中线、长线** 三套独立战法。
 
-不同于传统的静态行情软件或普通聊天套壳，CrazyBear 将 **100% 自研金融精密暗黑多屏终端**、**确定性 Python 量化计算内核**（模型推理、代码精确算 Greeks/DCF/GEX），以及融合了 **[Dexter](https://github.com/virattt/dexter)** 与 **[TradingAgents](https://github.com/TauricResearch/TradingAgents)** 精华的双核多智能体引擎深度整合。
+不同于传统的静态行情软件或普通聊天套壳，CrazyBear 将 **金融精密暗黑多屏终端**、**确定性 Python 量化计算内核**（模型推理、代码精确算 Greeks/DCF/GEX），以及融合了 **[Dexter](https://github.com/virattt/dexter)** 与 **[TradingAgents](https://github.com/TauricResearch/TradingAgents)** 架构思想的双核多智能体引擎整合在了一起。
 
 全部核心行情、期权链、SEC 财报、CFTC COT、FRED 宏观、Polymarket 赔率与联网检索**均开箱免付费数据 Key**——你只需在网页里填入自己的大模型 API Key（BYOK）即可零门槛起飞。
 
@@ -31,7 +31,7 @@
 
 ## 核心特性
 
-### 1. 100% 自研「金融精密暗黑」多屏驾驶舱 (`apps/web`)
+### 1. 金融精密暗黑多屏终端 (`apps/web`)
 - **VS Code 级自由停靠分屏 (`Dockview`)**：任意拖拽、合并标签、放大，内置三大作战预设一键切换：**⚡ 短线微结构** / **🌊 中线宏观大宗** / **🏔️ 长线 SEC 深研**。
 - **TradingView Lightweight Charts v5**：60fps 精密 K 线 + EMA20/50 + VWAP + RSI14/ATR14/HV20，支持在 K 线主图上直接叠加做市商 **Call Wall / Put Wall / Zero-Gamma Flip** 水平线。
 - **期权 GEX / WebGL 3D 曲面 / Payoff & IV Crush 实验室**：实时计算做市商 Gamma 敞口、Max Pain、异动大单扫描（UOA）、可 360° 旋转的 WebGL 3D 隐含波动率曲面，以及带 **时间流逝 (Theta)** 与 **IV Crush 滑块** 的多腿 Black-Scholes 模拟器。
@@ -69,8 +69,8 @@
 
 ### 1. 克隆并安装依赖
 ```bash
-git clone https://github.com/meanlint/crazybear.git
-cd crazybear
+git clone https://github.com/meanlint/crazy-bear.git
+cd crazy-bear
 
 # 安装 Python 量化与多智能体后端
 cd apps/engine && uv sync --python 3.12

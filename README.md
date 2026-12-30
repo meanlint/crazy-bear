@@ -23,7 +23,7 @@
 
 **CrazyBear Terminal** is a local-first, LLM-driven personal hedge fund operating system covering **US Equities**, **US Equity Options**, and **Commodities (Futures & ETFs)** across **Short-, Medium-, and Long-Term horizons**.
 
-Instead of a static dashboard or a plain chatbot wrapper, CrazyBear pairs a **100% custom precision-dark multi-pane terminal** with a **deterministic Python quant kernel** and a **dual-core multi-agent AI architecture** (combining the best patterns of [Dexter](https://github.com/virattt/dexter) and [TradingAgents](https://github.com/TauricResearch/TradingAgents)).
+Instead of a static dashboard or a plain chatbot wrapper, CrazyBear pairs a **precision-dark multi-pane terminal** with a **deterministic Python quant kernel** and a **dual-core multi-agent AI architecture** (combining the best patterns of [Dexter](https://github.com/virattt/dexter) and [TradingAgents](https://github.com/TauricResearch/TradingAgents)).
 
 All core market, options, SEC EDGAR, CFTC COT, FRED macro, Polymarket, and web search tools work **out-of-the-box with zero paid data keys**—just plug in your own LLM API keys (BYOK) inside the web UI.
 
@@ -97,8 +97,8 @@ All core market, options, SEC EDGAR, CFTC COT, FRED macro, Polymarket, and web s
 
 ### 1. Clone & Install
 ```bash
-git clone https://github.com/meanlint/crazybear.git
-cd crazybear
+git clone https://github.com/meanlint/crazy-bear.git
+cd crazy-bear
 
 # Install Python engine dependencies
 cd apps/engine && uv sync --python 3.12
