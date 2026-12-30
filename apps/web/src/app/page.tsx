@@ -10,8 +10,9 @@ import { TopPulseBar } from "@/components/TopPulseBar";
 import { useTerminalStore } from "@/store/terminalStore";
 
 export default function CrazyBearTerminalPage() {
-  const { colorMode, theme, setTheme, copilotCollapsed, copilotSizeMode, setCopilotSizeMode } = useTerminalStore();
+  const { colorMode, hydratePreferences, copilotCollapsed, copilotSizeMode, setCopilotSizeMode } = useTerminalStore();
   const [copilotWidth, setCopilotWidth] = useState(420);
+  const [prefsReady, setPrefsReady] = useState(false);
   const draggingRef = useRef(false);
 
   useEffect(() => {
@@ -19,18 +20,9 @@ export default function CrazyBearTerminalPage() {
   }, [colorMode]);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("crazybear_theme_v1");
-      if (saved === "obsidian" || saved === "midnight" || saved === "daylight" || saved === "paper") {
-        setTheme(saved);
-        return;
-      }
-    } catch {
-      // ignore storage errors
-    }
-    setTheme(theme);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    hydratePreferences();
+    setPrefsReady(true);
+  }, [hydratePreferences]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -65,7 +57,7 @@ export default function CrazyBearTerminalPage() {
       {/* Main Split Area: Left Dockview Terminal + Draggable Sash + Right AI CIO Copilot */}
       <div className="flex-1 min-h-0 w-full flex overflow-hidden relative">
         <main className={`flex-1 min-w-0 h-full overflow-hidden ${isMaximized ? "hidden" : ""}`}>
-          <DockWorkspace />
+          {prefsReady && <DockWorkspace />}
         </main>
 
         {!copilotCollapsed && (

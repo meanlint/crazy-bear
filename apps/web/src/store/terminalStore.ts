@@ -67,6 +67,7 @@ interface TerminalState {
   unreadAlertsCount: number;
 
   // Actions
+  hydratePreferences: () => void;
   setActiveSymbol: (symbol: string) => void;
   setActiveCommodity: (commodity: string) => void;
   toggleColorMode: () => void;
@@ -102,6 +103,32 @@ const COMMODITY_FROM_SYMBOL: Record<string, string> = {
   UNG: "NG",
 };
 
+const STORAGE_KEYS = {
+  symbol: "crazybear_symbol_v1",
+  commodity: "crazybear_commodity_v1",
+  colorMode: "crazybear_color_mode_v1",
+  preset: "crazybear_preset_v1",
+  theme: "crazybear_theme_v1",
+} as const;
+
+function safeSetStorage(key: string, value: string) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function safeGetStorage(key: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 export const useTerminalStore = create<TerminalState>((set) => ({
   activeSymbol: "NVDA",
   activeCommodity: "CL",
@@ -126,22 +153,69 @@ export const useTerminalStore = create<TerminalState>((set) => ({
   copilotSizeMode: "normal",
   unreadAlertsCount: 0,
 
+  hydratePreferences: () =>
+    set((state) => {
+      const savedSym = safeGetStorage(STORAGE_KEYS.symbol)?.trim().toUpperCase();
+      const savedComm = safeGetStorage(STORAGE_KEYS.commodity)?.trim().toUpperCase();
+      const savedColor = safeGetStorage(STORAGE_KEYS.colorMode);
+      const savedPreset = safeGetStorage(STORAGE_KEYS.preset);
+      const savedTheme = safeGetStorage(STORAGE_KEYS.theme);
+
+      const nextSymbol = savedSym && /^[A-Z0-9.\-^=]{1,16}$/.test(savedSym) ? savedSym : state.activeSymbol;
+      const nextCommodity = savedComm && /^[A-Z]{1,6}$/.test(savedComm) ? savedComm : state.activeCommodity;
+      const nextColorMode: ColorMode = savedColor === "cn" || savedColor === "us" ? savedColor : state.colorMode;
+      const nextPreset: WorkspacePreset =
+        savedPreset === "short" || savedPreset === "medium" || savedPreset === "long"
+          ? savedPreset
+          : state.activePreset;
+      const nextTheme: ThemeId =
+        savedTheme === "obsidian" || savedTheme === "midnight" || savedTheme === "daylight" || savedTheme === "paper"
+          ? savedTheme
+          : state.theme;
+
+      if (typeof document !== "undefined") {
+        document.documentElement.setAttribute("data-color-mode", nextColorMode);
+        document.documentElement.setAttribute("data-theme", nextTheme);
+        const isLight = nextTheme === "daylight" || nextTheme === "paper";
+        document.documentElement.classList.toggle("dark", !isLight);
+        document.documentElement.classList.toggle("light", isLight);
+      }
+
+      return {
+        activeSymbol: nextSymbol,
+        activeCommodity: nextCommodity,
+        colorMode: nextColorMode,
+        activePreset: nextPreset,
+        theme: nextTheme,
+      };
+    }),
+
   setActiveSymbol: (symbol) =>
     set((state) => {
       const sym = symbol.toUpperCase().trim() || "NVDA";
       const mappedComm = COMMODITY_FROM_SYMBOL[sym];
+      safeSetStorage(STORAGE_KEYS.symbol, sym);
+      if (mappedComm) {
+        safeSetStorage(STORAGE_KEYS.commodity, mappedComm);
+      }
       return {
         activeSymbol: sym,
         activeCommodity: mappedComm ?? state.activeCommodity,
       };
     }),
-  setActiveCommodity: (commodity) => set({ activeCommodity: commodity.toUpperCase() }),
+  setActiveCommodity: (commodity) =>
+    set(() => {
+      const comm = commodity.toUpperCase().trim() || "CL";
+      safeSetStorage(STORAGE_KEYS.commodity, comm);
+      return { activeCommodity: comm };
+    }),
   toggleColorMode: () =>
     set((state) => {
       const next: ColorMode = state.colorMode === "cn" ? "us" : "cn";
       if (typeof document !== "undefined") {
         document.documentElement.setAttribute("data-color-mode", next);
       }
+      safeSetStorage(STORAGE_KEYS.colorMode, next);
       return { colorMode: next };
     }),
   setTheme: (theme) =>
@@ -152,16 +226,14 @@ export const useTerminalStore = create<TerminalState>((set) => ({
         document.documentElement.classList.toggle("dark", !isLight);
         document.documentElement.classList.toggle("light", isLight);
       }
-      if (typeof window !== "undefined") {
-        try {
-          localStorage.setItem("crazybear_theme_v1", theme);
-        } catch {
-          // ignore storage errors
-        }
-      }
+      safeSetStorage(STORAGE_KEYS.theme, theme);
       return { theme };
     }),
-  setActivePreset: (preset) => set({ activePreset: preset }),
+  setActivePreset: (preset) =>
+    set(() => {
+      safeSetStorage(STORAGE_KEYS.preset, preset);
+      return { activePreset: preset };
+    }),
   setShowGexOnChart: (show) => set({ showGexOnChart: show }),
   setGexLevels: (levels) => set({ gexLevels: levels }),
   setSyncedOptionLegs: (legs) => set({ syncedOptionLegs: legs }),
