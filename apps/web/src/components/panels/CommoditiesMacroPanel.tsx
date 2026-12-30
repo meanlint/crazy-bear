@@ -25,23 +25,27 @@ const COMMODITY_TABS = [
   { key: "NG", label: "天然气", sym: "NG=F" },
 ];
 
-export function CommoditiesMacroPanel() {
+export function CommoditiesMacroPanel({ isVisible = true }: { isVisible?: boolean }) {
   const { activeCommodity, setActiveCommodity, setActiveSymbol, colorMode, theme, dispatchCopilotPrompt } =
     useTerminalStore();
 
   const [dash, setDash] = useState<any>(null);
   const [poly, setPoly] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const lastCommodityRef = useRef<string>("");
 
   const curveRef = useRef<HTMLDivElement>(null);
   const cotRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!isVisible) return;
+    if (lastCommodityRef.current === activeCommodity && dash) return;
+    lastCommodityRef.current = activeCommodity;
     let mounted = true;
     setLoading(true);
     Promise.all([
       api.getCommoditiesDashboard(activeCommodity),
-      api.getPredictionMarkets("", 8),
+      poly ? Promise.resolve(poly) : api.getPredictionMarkets("", 8),
     ])
       .then(([d, p]) => {
         if (!mounted) return;
@@ -55,7 +59,8 @@ export function CommoditiesMacroPanel() {
     return () => {
       mounted = false;
     };
-  }, [activeCommodity]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCommodity, isVisible]);
 
   // Render Futures Term Structure Curve
   useEffect(() => {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Calculator,
@@ -29,7 +29,7 @@ const LENS_TABS = [
   { id: "long_compounders", label: "长线复利", icon: <Mountain className="w-3 h-3" /> },
 ];
 
-export function OpportunityRadarPanel() {
+export function OpportunityRadarPanel({ isVisible = true }: { isVisible?: boolean }) {
   const {
     colorMode,
     setActiveSymbol,
@@ -43,9 +43,11 @@ export function OpportunityRadarPanel() {
   const [demandInput, setDemandInput] = useState("");
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const lastScanKeyRef = useRef<string>("");
 
   const loadScan = useCallback(
     (l: string, af: string) => {
+      lastScanKeyRef.current = `${l}:${af}`;
       setLoading(true);
       api
         .getScreenerOpportunities({
@@ -62,8 +64,12 @@ export function OpportunityRadarPanel() {
   );
 
   useEffect(() => {
+    if (!isVisible) return;
+    const key = `${lens}:${assetFilter}`;
+    if (lastScanKeyRef.current === key && data) return;
     loadScan(lens, assetFilter);
-  }, [lens, assetFilter, loadScan]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lens, assetFilter, isVisible, loadScan]);
 
   const handleAiCustomDiscover = (e: React.FormEvent) => {
     e.preventDefault();

@@ -14,7 +14,7 @@ import pandas as pd
 import yfinance as yf
 
 from ..storage import DATA_DIR, get_setting
-from .market_data import _cache_get, _cache_set, _safe_float
+from .market_data import _cache_get, _cache_get_or_load, _cache_set, _safe_float
 
 MONTH_CODES = {
     1: "F", 2: "G", 3: "H", 4: "J", 5: "K", 6: "M",
@@ -126,17 +126,52 @@ def get_term_structure(commodity_key: str = "CL") -> dict[str, Any]:
         return cached
 
     contracts = _generate_future_contracts(spec, count=8)
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        fetched = [r for r in pool.map(_fetch_contract_price, contracts) if r is not None]
-
-    # Ensure front continuous contract is included as fallback
+    batch_tickers = [c["ticker"] for c in contracts] + [spec["front_symbol"]]
+    fetched: list[dict[str, Any]] = []
     front_px = 0.0
+
     try:
-        fh = yf.Ticker(spec["front_symbol"]).history(period="5d", interval="1d")
-        if fh is not None and not fh.empty:
-            front_px = round(_safe_float(fh["Close"].dropna().iloc[-1]), 3)
+        raw = yf.download(
+            tickers=batch_tickers,
+            period="1mo",
+            interval="1d",
+            group_by="ticker",
+            auto_adjust=False,
+            progress=False,
+            threads=True,
+        )
+        multi = raw is not None and isinstance(raw.columns, pd.MultiIndex)
+        if raw is not None and not raw.empty:
+            for item in contracts:
+                try:
+                    df = raw[item["ticker"]] if multi else raw
+                    closes = df["Close"].dropna()
+                    if not closes.empty:
+                        px = _safe_float(closes.iloc[-1])
+                        if px > 0:
+                            fetched.append({**item, "price": round(px, 3)})
+                except Exception:
+                    continue
+            try:
+                fdf = raw[spec["front_symbol"]] if multi else raw
+                fcloses = fdf["Close"].dropna()
+                if not fcloses.empty:
+                    front_px = round(_safe_float(fcloses.iloc[-1]), 3)
+            except Exception:
+                pass
     except Exception:
         pass
+
+    if not fetched:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            fetched = [r for r in pool.map(_fetch_contract_price, contracts) if r is not None]
+    if front_px <= 0:
+        try:
+            fh = yf.Ticker(spec["front_symbol"]).history(period="5d", interval="1d")
+            if fh is not None and not fh.empty:
+                front_px = round(_safe_float(fh["Close"].dropna().iloc[-1]), 3)
+        except Exception:
+            pass
 
     if not fetched and front_px > 0:
         fetched = [{"ticker": spec["front_symbol"], "label": "Front", "months_out": 1, "price": front_px}]

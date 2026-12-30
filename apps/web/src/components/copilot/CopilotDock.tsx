@@ -188,24 +188,27 @@ export function CopilotDock() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist sessions to localStorage whenever updated
+  // Persist sessions to localStorage (skip during active token streaming to prevent main-thread JSON.stringify jank!)
   useEffect(() => {
-    if (!hydrated || sessions.length === 0) return;
-    try {
-      const trimmed = sessions.slice(0, MAX_SESSIONS);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
-      if (activeSessionId) {
-        localStorage.setItem(ACTIVE_SESSION_KEY, activeSessionId);
-      }
-    } catch {
-      // quota fallback: trim older sessions
+    if (!hydrated || sessions.length === 0 || streaming) return;
+    const timer = window.setTimeout(() => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.slice(0, 10)));
+        const trimmed = sessions.slice(0, MAX_SESSIONS);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+        if (activeSessionId) {
+          localStorage.setItem(ACTIVE_SESSION_KEY, activeSessionId);
+        }
       } catch {
-        // ignore
+        // quota fallback: trim older sessions
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.slice(0, 10)));
+        } catch {
+          // ignore
+        }
       }
-    }
-  }, [sessions, activeSessionId, hydrated]);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [sessions, activeSessionId, hydrated, streaming]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) || sessions[0] || null,
@@ -217,8 +220,14 @@ export function CopilotDock() {
   const sessionTokens = activeSession?.sessionTokens || 0;
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages.length, messages[messages.length - 1]?.content, messages[messages.length - 1]?.steps?.length]);
+    const el = scrollRef.current;
+    if (!el) return;
+    if (streaming) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+  }, [streaming, messages.length, messages[messages.length - 1]?.content, messages[messages.length - 1]?.steps?.length]);
 
   const updateActiveSession = useCallback(
     (sessionId: string, updater: (s: ChatSession) => ChatSession) => {
@@ -313,9 +322,11 @@ export function CopilotDock() {
         cards: [],
       };
 
-      const historyPayload = activeSession.messages
-        .slice(-8)
-        .map((m) => ({ role: m.role, content: m.content }));
+      const recentMsgs = activeSession.messages.slice(-6);
+      const historyPayload = recentMsgs.map((m, i) => {
+        const cap = i >= recentMsgs.length - 2 ? 1800 : 600;
+        return { role: m.role, content: m.content.slice(0, cap) };
+      });
 
       updateActiveSession(targetSessionId, (s) => ({
         ...s,
@@ -330,6 +341,38 @@ export function CopilotDock() {
       abortRef.current = controller;
       let prevCostForTurn = 0;
       let prevTokForTurn = 0;
+
+      // Batch high-frequency SSE token & reasoning chunks per animation frame to keep UI 60fps
+      let pendingToken = "";
+      let pendingReasoning = "";
+      let rafId: number | null = null;
+
+      const flushStreamBuffers = () => {
+        rafId = null;
+        if (!pendingToken && !pendingReasoning) return;
+        const tChunk = pendingToken;
+        const rChunk = pendingReasoning;
+        pendingToken = "";
+        pendingReasoning = "";
+        updateActiveSession(targetSessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  content: tChunk ? m.content + tChunk : m.content,
+                  reasoning: rChunk ? (m.reasoning || "") + rChunk : m.reasoning,
+                }
+              : m
+          ),
+        }));
+      };
+
+      const scheduleFlush = () => {
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(flushStreamBuffers);
+        }
+      };
 
       try {
         await streamCopilot(
@@ -367,15 +410,12 @@ export function CopilotDock() {
               }));
             },
             onReasoning: (rDelta) => {
-              updateActiveSession(targetSessionId, (s) => ({
-                ...s,
-                messages: s.messages.map((m) =>
-                  m.id === assistantId ? { ...m, reasoning: (m.reasoning || "") + rDelta } : m
-                ),
-              }));
+              pendingReasoning += rDelta;
+              scheduleFlush();
             },
             onUiAction: handleUiAction,
             onGenUi: (card) => {
+              flushStreamBuffers();
               updateActiveSession(targetSessionId, (s) => ({
                 ...s,
                 messages: s.messages.map((m) =>
@@ -384,12 +424,8 @@ export function CopilotDock() {
               }));
             },
             onToken: (delta) => {
-              updateActiveSession(targetSessionId, (s) => ({
-                ...s,
-                messages: s.messages.map((m) =>
-                  m.id === assistantId ? { ...m, content: m.content + delta } : m
-                ),
-              }));
+              pendingToken += delta;
+              scheduleFlush();
             },
             onUsage: (u) => {
               const newCost = Number(u.cost_usd || 0);
@@ -406,6 +442,7 @@ export function CopilotDock() {
               }));
             },
             onError: (err) => {
+              flushStreamBuffers();
               updateActiveSession(targetSessionId, (s) => ({
                 ...s,
                 messages: s.messages.map((m) =>
@@ -418,6 +455,7 @@ export function CopilotDock() {
         );
       } catch (e: any) {
         if (e?.name !== "AbortError") {
+          flushStreamBuffers();
           updateActiveSession(targetSessionId, (s) => ({
             ...s,
             messages: s.messages.map((m) =>
@@ -428,6 +466,8 @@ export function CopilotDock() {
           }));
         }
       } finally {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        flushStreamBuffers();
         setStreaming(false);
         abortRef.current = null;
       }

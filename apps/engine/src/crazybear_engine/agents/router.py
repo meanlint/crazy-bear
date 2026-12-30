@@ -78,10 +78,71 @@ def resolve_litellm_params(tier_cfg: dict[str, Any]) -> dict[str, Any]:
     return params
 
 
-def estimate_cost(tier_cfg: dict[str, Any], prompt_tokens: int, completion_tokens: int) -> float:
+def estimate_cost(
+    tier_cfg: dict[str, Any],
+    prompt_tokens: int,
+    completion_tokens: int,
+    cached_tokens: int = 0,
+) -> float:
     in_p = float(tier_cfg.get("input_price_per_m", 0.5))
     out_p = float(tier_cfg.get("output_price_per_m", 1.5))
-    return (prompt_tokens / 1_000_000.0) * in_p + (completion_tokens / 1_000_000.0) * out_p
+    cached = min(max(cached_tokens, 0), max(prompt_tokens, 0))
+    uncached = max(prompt_tokens - cached, 0)
+    # Cached prompt tokens typically enjoy ~75%–90% discount across Anthropic/OpenAI/Gemini/DeepSeek
+    return (uncached / 1_000_000.0) * in_p + (cached / 1_000_000.0) * (in_p * 0.25) + (completion_tokens / 1_000_000.0) * out_p
+
+
+def _extract_cached_tokens(usage: Any) -> int:
+    if usage is None:
+        return 0
+    direct = getattr(usage, "cache_read_input_tokens", None)
+    if direct:
+        return int(direct)
+    details = getattr(usage, "prompt_tokens_details", None)
+    if details is not None:
+        ct = getattr(details, "cached_tokens", None)
+        if ct is None and isinstance(details, dict):
+            ct = details.get("cached_tokens")
+        if ct:
+            return int(ct)
+    return 0
+
+
+def _apply_prompt_caching(
+    tier_cfg: dict[str, Any],
+    model: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None]:
+    """Attach Anthropic ephemeral cache_control markers on static system + tool blocks when applicable."""
+    provider = str(tier_cfg.get("provider", "")).lower()
+    is_claude = provider == "anthropic" or "claude" in model.lower()
+    if not is_claude:
+        return messages, tools
+
+    out_msgs: list[dict[str, Any]] = []
+    for i, m in enumerate(messages):
+        if i == 0 and m.get("role") == "system" and isinstance(m.get("content"), str) and len(m["content"]) > 400:
+            out_msgs.append(
+                {
+                    "role": "system",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": m["content"],
+                            "cache_control": {"type": "ephemeral"},
+                        }
+                    ],
+                }
+            )
+        else:
+            out_msgs.append(m)
+
+    out_tools = tools
+    if tools and len(tools) > 0:
+        out_tools = [dict(t) for t in tools]
+        out_tools[-1] = {**out_tools[-1], "cache_control": {"type": "ephemeral"}}
+    return out_msgs, out_tools
 
 
 async def call_tier_llm(
@@ -90,13 +151,23 @@ async def call_tier_llm(
     task_type: str = "chat",
     tools: list[dict[str, Any]] | None = None,
     response_format: dict[str, Any] | None = None,
+    max_tokens: int | None = None,
+    cache_system: bool = False,
 ) -> dict[str, Any]:
     """Call configured LLM for the specified tier via LiteLLM and log token usage/cost."""
     tier_cfg = get_tier_config(tier)
     params = resolve_litellm_params(tier_cfg)
-    params["messages"] = messages
-    if tools:
-        params["tools"] = tools
+    if max_tokens is not None and max_tokens > 0:
+        params["max_tokens"] = min(int(max_tokens), int(params["max_tokens"]))
+
+    send_msgs, send_tools = (
+        _apply_prompt_caching(tier_cfg, params["model"], messages, tools)
+        if cache_system
+        else (messages, tools)
+    )
+    params["messages"] = send_msgs
+    if send_tools:
+        params["tools"] = send_tools
         params["tool_choice"] = "auto"
     if response_format:
         params["response_format"] = response_format
@@ -105,6 +176,7 @@ async def call_tier_llm(
     usage = getattr(resp, "usage", None)
     pt = int(getattr(usage, "prompt_tokens", 0) or 0)
     ct = int(getattr(usage, "completion_tokens", 0) or 0)
+    cached_pt = _extract_cached_tokens(usage)
 
     choice = resp.choices[0]
     msg = choice.message
@@ -116,7 +188,7 @@ async def call_tier_llm(
         pt = sum(len(str(m.get("content", ""))) for m in messages) // 3
         ct = (len(content) + len(reasoning)) // 3
 
-    cost = estimate_cost(tier_cfg, pt, ct)
+    cost = estimate_cost(tier_cfg, pt, ct, cached_tokens=cached_pt)
     log_usage(tier, params["model"], task_type, pt, ct, cost)
 
     return {
@@ -128,6 +200,7 @@ async def call_tier_llm(
         "usage": {
             "prompt_tokens": pt,
             "completion_tokens": ct,
+            "cached_tokens": cached_pt,
             "cost_usd": round(cost, 6),
         },
     }
@@ -137,11 +210,20 @@ async def stream_tier_llm(
     tier: str,
     messages: list[dict[str, Any]],
     task_type: str = "chat",
+    max_tokens: int | None = None,
+    cache_system: bool = False,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """True token-by-token streaming LLM call supporting reasoning_content + content + usage logging."""
     tier_cfg = get_tier_config(tier)
     params = resolve_litellm_params(tier_cfg)
-    params["messages"] = messages
+    if max_tokens is not None and max_tokens > 0:
+        params["max_tokens"] = min(int(max_tokens), int(params["max_tokens"]))
+    send_msgs, _ = (
+        _apply_prompt_caching(tier_cfg, params["model"], messages, None)
+        if cache_system
+        else (messages, None)
+    )
+    params["messages"] = send_msgs
     params["stream"] = True
 
     try:
@@ -154,12 +236,14 @@ async def stream_tier_llm(
     full_reasoning = ""
     pt = 0
     ct = 0
+    cached_pt = 0
 
     async for chunk in stream:
         usage = getattr(chunk, "usage", None)
         if usage:
             pt = int(getattr(usage, "prompt_tokens", 0) or pt)
             ct = int(getattr(usage, "completion_tokens", 0) or ct)
+            cached_pt = _extract_cached_tokens(usage) or cached_pt
 
         choices = getattr(chunk, "choices", None) or []
         if not choices:
@@ -183,7 +267,7 @@ async def stream_tier_llm(
     if ct == 0:
         ct = (len(full_content) + len(full_reasoning)) // 3
 
-    cost = estimate_cost(tier_cfg, pt, ct)
+    cost = estimate_cost(tier_cfg, pt, ct, cached_tokens=cached_pt)
     log_usage(tier, params["model"], task_type, pt, ct, cost)
 
     yield {
@@ -195,6 +279,7 @@ async def stream_tier_llm(
         "usage": {
             "prompt_tokens": pt,
             "completion_tokens": ct,
+            "cached_tokens": cached_pt,
             "cost_usd": round(cost, 6),
         },
     }

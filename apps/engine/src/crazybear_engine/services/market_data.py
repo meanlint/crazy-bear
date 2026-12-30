@@ -2,27 +2,77 @@
 from __future__ import annotations
 
 import math
+import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
 import yfinance as yf
 
-_CACHE: dict[str, tuple[float, Any]] = {}
+_CACHE_MAX_SIZE = 512
+_CACHE: OrderedDict[str, tuple[float, Any]] = OrderedDict()
+_CACHE_LOCK = threading.RLock()
+_FLIGHT_LOCKS_GUARD = threading.Lock()
+_FLIGHT_LOCKS: dict[str, threading.Lock] = {}
 
 
 def _cache_get(key: str, ttl: float) -> Any | None:
-    entry = _CACHE.get(key)
-    if entry and (time.time() - entry[0]) < ttl:
-        return entry[1]
+    now = time.time()
+    with _CACHE_LOCK:
+        entry = _CACHE.get(key)
+        if entry is None:
+            return None
+        if (now - entry[0]) < ttl:
+            _CACHE.move_to_end(key)
+            return entry[1]
+        _CACHE.pop(key, None)
     return None
 
 
 def _cache_set(key: str, value: Any) -> Any:
-    _CACHE[key] = (time.time(), value)
+    now = time.time()
+    with _CACHE_LOCK:
+        _CACHE[key] = (now, value)
+        _CACHE.move_to_end(key)
+        while len(_CACHE) > _CACHE_MAX_SIZE:
+            _CACHE.popitem(last=False)
     return value
+
+
+def _cache_get_or_load(key: str, ttl: float, loader: Callable[[], Any]) -> Any:
+    """Thread-safe Single-Flight cache: prevents concurrent callers from stampeding Yahoo/SEC on the same key."""
+    cached = _cache_get(key, ttl)
+    if cached is not None:
+        return cached
+    with _FLIGHT_LOCKS_GUARD:
+        lock = _FLIGHT_LOCKS.get(key)
+        if lock is None:
+            if len(_FLIGHT_LOCKS) > 512:
+                _FLIGHT_LOCKS.clear()
+            lock = threading.Lock()
+            _FLIGHT_LOCKS[key] = lock
+    with lock:
+        cached = _cache_get(key, ttl)
+        if cached is not None:
+            return cached
+        val = loader()
+        return _cache_set(key, val)
+
+
+def get_ticker_info(symbol: str) -> dict[str, Any]:
+    """Shared 10-min Single-Flight cache for slow yf.Ticker.info (reused by quote + fundamentals)."""
+    sym = symbol.upper().strip()
+
+    def _load() -> dict[str, Any]:
+        try:
+            return yf.Ticker(sym).info or {}
+        except Exception:
+            return {}
+
+    return _cache_get_or_load(f"yf_info:{sym}", ttl=600.0, loader=_load)
 
 
 def _safe_float(val: Any, default: float = 0.0) -> float:
@@ -79,81 +129,134 @@ def _fetch_single_quote(meta: dict[str, str]) -> dict[str, Any]:
 
 
 def get_macro_pulse() -> list[dict[str, Any]]:
-    cached = _cache_get("macro_pulse", ttl=45.0)
-    if cached is not None:
-        return cached
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        results = list(pool.map(_fetch_single_quote, MACRO_PULSE_TICKERS))
-    return _cache_set("macro_pulse", results)
+    def _load() -> list[dict[str, Any]]:
+        symbols = [m["symbol"] for m in MACRO_PULSE_TICKERS]
+        raw = None
+        try:
+            raw = yf.download(
+                tickers=symbols,
+                period="1mo",
+                interval="1d",
+                group_by="ticker",
+                auto_adjust=False,
+                progress=False,
+                threads=True,
+            )
+        except Exception:
+            raw = None
+
+        multi = raw is not None and isinstance(raw.columns, pd.MultiIndex)
+        results: list[dict[str, Any] | None] = [None] * len(MACRO_PULSE_TICKERS)
+        missing_idxs: list[int] = []
+
+        for idx, meta in enumerate(MACRO_PULSE_TICKERS):
+            sym = meta["symbol"]
+            try:
+                if raw is None or raw.empty:
+                    raise ValueError("empty batch")
+                df = raw[sym] if multi else raw
+                closes = df["Close"].dropna()
+                if closes.empty:
+                    raise ValueError("empty closes")
+                price = _safe_float(closes.iloc[-1])
+                prev = _safe_float(closes.iloc[-2] if len(closes) >= 2 else price)
+                if price <= 0:
+                    raise ValueError("invalid price")
+                change = price - prev
+                change_pct = (change / prev * 100.0) if prev else 0.0
+                results[idx] = {
+                    **meta,
+                    "price": round(price, 2 if price >= 10 else 4),
+                    "prev_close": round(prev, 2 if prev >= 10 else 4),
+                    "change": round(change, 2 if abs(change) >= 0.1 else 4),
+                    "change_pct": round(change_pct, 2),
+                    "ok": True,
+                }
+            except Exception:
+                missing_idxs.append(idx)
+
+        if missing_idxs:
+            with ThreadPoolExecutor(max_workers=min(6, len(missing_idxs))) as pool:
+                fallbacks = list(pool.map(_fetch_single_quote, [MACRO_PULSE_TICKERS[i] for i in missing_idxs]))
+            for idx, fb in zip(missing_idxs, fallbacks):
+                results[idx] = fb
+
+        return [r for r in results if r is not None]
+
+    return _cache_get_or_load("macro_pulse", ttl=45.0, loader=_load)
 
 
 def get_quote_snapshot(symbol: str) -> dict[str, Any]:
     sym = symbol.upper().strip()
     key = f"quote:{sym}"
-    cached = _cache_get(key, ttl=30.0)
-    if cached is not None:
-        return cached
 
-    t = yf.Ticker(sym)
-    hist = t.history(period="1mo", interval="1d", auto_adjust=False)
-    info: dict[str, Any] = {}
-    try:
-        info = t.info or {}
-    except Exception:
-        info = {}
+    def _load() -> dict[str, Any]:
+        # Run history and cached info concurrently to cut latency in half
+        def _fetch_hist():
+            try:
+                return yf.Ticker(sym).history(period="1mo", interval="1d", auto_adjust=False)
+            except Exception:
+                return None
 
-    price = 0.0
-    prev_close = 0.0
-    high_day = 0.0
-    low_day = 0.0
-    volume = 0
-    hv20 = 0.0
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_hist = pool.submit(_fetch_hist)
+            f_info = pool.submit(get_ticker_info, sym)
+            hist = f_hist.result()
+            info = f_info.result()
 
-    if hist is not None and not hist.empty:
-        closes = hist["Close"].dropna()
-        price = _safe_float(closes.iloc[-1])
-        prev_close = _safe_float(closes.iloc[-2] if len(closes) >= 2 else price)
-        high_day = _safe_float(hist["High"].iloc[-1])
-        low_day = _safe_float(hist["Low"].iloc[-1])
-        volume = int(_safe_float(hist["Volume"].iloc[-1]))
-        if len(closes) >= 10:
-            log_ret = np.log(closes / closes.shift(1)).dropna()
-            hv20 = _safe_float(log_ret.tail(20).std() * math.sqrt(252) * 100.0)
+        price = 0.0
+        prev_close = 0.0
+        high_day = 0.0
+        low_day = 0.0
+        volume = 0
+        hv20 = 0.0
 
-    if price == 0.0:
-        price = _safe_float(info.get("regularMarketPrice") or info.get("currentPrice"))
-    if prev_close == 0.0:
-        prev_close = _safe_float(info.get("previousClose"), price)
+        if hist is not None and not hist.empty:
+            closes = hist["Close"].dropna()
+            price = _safe_float(closes.iloc[-1])
+            prev_close = _safe_float(closes.iloc[-2] if len(closes) >= 2 else price)
+            high_day = _safe_float(hist["High"].iloc[-1])
+            low_day = _safe_float(hist["Low"].iloc[-1])
+            volume = int(_safe_float(hist["Volume"].iloc[-1]))
+            if len(closes) >= 10:
+                log_ret = np.log(closes / closes.shift(1)).dropna()
+                hv20 = _safe_float(log_ret.tail(20).std() * math.sqrt(252) * 100.0)
 
-    change = price - prev_close
-    change_pct = (change / prev_close * 100.0) if prev_close else 0.0
+        if price == 0.0:
+            price = _safe_float(info.get("regularMarketPrice") or info.get("currentPrice"))
+        if prev_close == 0.0:
+            prev_close = _safe_float(info.get("previousClose"), price)
 
-    snap = {
-        "symbol": sym,
-        "name": info.get("shortName") or info.get("longName") or sym,
-        "sector": info.get("sector") or ("Commodity/Futures" if "=F" in sym else "ETF / Index"),
-        "industry": info.get("industry") or "",
-        "currency": info.get("currency") or "USD",
-        "price": round(price, 4 if price < 5 else 2),
-        "prev_close": round(prev_close, 4 if prev_close < 5 else 2),
-        "change": round(change, 4 if abs(change) < 0.2 else 2),
-        "change_pct": round(change_pct, 2),
-        "day_high": round(high_day, 2),
-        "day_low": round(low_day, 2),
-        "volume": volume,
-        "market_cap": _safe_float(info.get("marketCap")),
-        "pe_ratio": _safe_float(info.get("trailingPE")),
-        "forward_pe": _safe_float(info.get("forwardPE")),
-        "beta": _safe_float(info.get("beta"), 1.0),
-        "week52_high": _safe_float(info.get("fiftyTwoWeekHigh")),
-        "week52_low": _safe_float(info.get("fiftyTwoWeekLow")),
-        "hv20_pct": round(hv20, 2),
-        "dividend_yield_pct": round(_safe_float(info.get("dividendYield")) * 100.0, 2)
-        if _safe_float(info.get("dividendYield")) < 0.5
-        else round(_safe_float(info.get("dividendYield")), 2),
-        "quote_type": info.get("quoteType") or ("FUTURE" if "=F" in sym else "EQUITY"),
-    }
-    return _cache_set(key, snap)
+        change = price - prev_close
+        change_pct = (change / prev_close * 100.0) if prev_close else 0.0
+
+        return {
+            "symbol": sym,
+            "name": info.get("shortName") or info.get("longName") or sym,
+            "sector": info.get("sector") or ("Commodity/Futures" if "=F" in sym else "ETF / Index"),
+            "industry": info.get("industry") or "",
+            "currency": info.get("currency") or "USD",
+            "price": round(price, 4 if price < 5 else 2),
+            "prev_close": round(prev_close, 4 if prev_close < 5 else 2),
+            "change": round(change, 4 if abs(change) < 0.2 else 2),
+            "change_pct": round(change_pct, 2),
+            "day_high": round(high_day, 2),
+            "day_low": round(low_day, 2),
+            "volume": volume,
+            "market_cap": _safe_float(info.get("marketCap")),
+            "pe_ratio": _safe_float(info.get("trailingPE")),
+            "forward_pe": _safe_float(info.get("forwardPE")),
+            "beta": _safe_float(info.get("beta"), 1.0),
+            "week52_high": _safe_float(info.get("fiftyTwoWeekHigh")),
+            "week52_low": _safe_float(info.get("fiftyTwoWeekLow")),
+            "hv20_pct": round(hv20, 2),
+            "dividend_yield_pct": round(_safe_float(info.get("dividendYield")) * 100.0, 2)
+            if _safe_float(info.get("dividendYield")) < 0.5
+            else round(_safe_float(info.get("dividendYield")), 2),
+            "quote_type": info.get("quoteType") or ("FUTURE" if "=F" in sym else "EQUITY"),
+        }
+
+    return _cache_get_or_load(key, ttl=30.0, loader=_load)
 
 
 def _compute_rsi(series: pd.Series, period: int = 14) -> pd.Series:

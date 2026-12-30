@@ -74,6 +74,14 @@ def _pick_quick_tier(primary_tier: str) -> str:
     return primary_tier
 
 
+def _pick_extract_tier(primary_tier: str) -> str:
+    """Use ultra-cheap Tier-3 Sentinel for Stage-1 data extraction & Stage-4 concise risk angles when available."""
+    for cand in ("sentinel", "balanced", primary_tier):
+        if is_tier_configured(cand):
+            return cand
+    return primary_tier
+
+
 async def _await_with_heartbeats(
     coro: Any,
     agent: str,
@@ -285,7 +293,9 @@ async def run_tradingagents_war_room(
     )
 
     quick_tier = _pick_quick_tier(tier)
+    extract_tier = _pick_extract_tier(tier)
     quick_model = get_tier_config(quick_tier).get("model", "")
+    extract_model = get_tier_config(extract_tier).get("model", "")
     tot_pt, tot_ct, tot_cost = 0, 0, 0.0
 
     def _acc_usage(r: dict[str, Any]) -> None:
@@ -294,44 +304,47 @@ async def run_tradingagents_war_room(
         tot_ct += r["usage"]["completion_tokens"]
         tot_cost += r["usage"]["cost_usd"]
 
-    # ── Stage 1: 4 Parallel Specialized Analysts (TradingAgents analysts/) ──
-    yield _sse("status", {"agent": "Stage 1 · 四大专家分析师", "tool": "ta_analysts", "status": "running", "detail": f"使用 {quick_model} 并发生成【技术&期权GEX / 基本面三表 / 宏观&新闻 / 情绪筹码】4 份专报..."})
+    # ── Stage 1: Parallel Specialized Analysts (skip empty fundamentals for futures/indices!) ──
+    is_equity = "=F" not in symbol and not symbol.startswith("^")
+    yield _sse("status", {"agent": "Stage 1 · 专家分析师阵列", "tool": "ta_analysts", "status": "running", "detail": f"使用 {extract_model} 并发生成多维专报..."})
 
-    market_pkt = json.dumps({"quote": tech.get("quote"), "indicators": tech.get("indicators"), "options_gex": {"summary": opt.get("summary"), "term_structure": opt.get("term_structure"), "uoa": (opt.get("uoa") or [])[:4]}}, ensure_ascii=False)
-    fund_pkt = json.dumps({"metrics": fund.get("metrics"), "reverse_dcf": {k: v for k, v in (fund.get("reverse_dcf") or {}).items() if k != "sensitivity"}, "quarterly_3stmt": stmts if stmts.get("ok") else None, "insiders": insiders if insiders.get("ok") else None, "sec_excerpt": sec_ex if sec_ex.get("ok") else None}, ensure_ascii=False)[:6000]
-    news_pkt = json.dumps({"web_news": (ws.get("results") or [])[:5], "headlines": (dossier.get("news") or [])[:5], "polymarket": (poly.get("signals") or [])[:5], "commodities": {"term_structure": comm.get("term_structure"), "cot": {k: v for k, v in (comm.get("cot") or {}).items() if k != "series"}, "fred": comm.get("fred_macro")} if comm else None}, ensure_ascii=False)[:5000]
-    sent_pkt = json.dumps({"pc_oi": opt.get("summary", {}).get("pc_oi_ratio"), "pc_vol": opt.get("summary", {}).get("pc_vol_ratio"), "skew_25d": opt.get("summary", {}).get("skew_25d_pct"), "uoa": (opt.get("uoa") or [])[:5], "short_float_pct": fund.get("metrics", {}).get("short_percent_of_float"), "insiders_summary": insiders.get("summary"), "cot_regime": (comm.get("cot") or {}).get("regime") if comm else None}, ensure_ascii=False)
+    market_pkt = json.dumps({"quote": tech.get("quote"), "indicators": tech.get("indicators"), "options_gex": {"summary": opt.get("summary"), "term_structure": opt.get("term_structure"), "uoa": (opt.get("uoa") or [])[:4]}}, ensure_ascii=False, separators=(",", ":"))
+    fund_pkt = json.dumps({"metrics": fund.get("metrics"), "reverse_dcf": {k: v for k, v in (fund.get("reverse_dcf") or {}).items() if k != "sensitivity"}, "quarterly_3stmt": stmts if stmts.get("ok") else None, "insiders": insiders if insiders.get("ok") else None, "sec_excerpt": sec_ex if sec_ex.get("ok") else None}, ensure_ascii=False, separators=(",", ":"))[:4500]
+    news_pkt = json.dumps({"web_news": (ws.get("results") or [])[:5], "headlines": (dossier.get("news") or [])[:5], "polymarket": (poly.get("signals") or [])[:5], "commodities": {"term_structure": comm.get("term_structure"), "cot": {k: v for k, v in (comm.get("cot") or {}).items() if k != "series"}, "fred": comm.get("fred_macro")} if comm else None}, ensure_ascii=False, separators=(",", ":"))[:3800]
+    sent_pkt = json.dumps({"pc_oi": opt.get("summary", {}).get("pc_oi_ratio"), "pc_vol": opt.get("summary", {}).get("pc_vol_ratio"), "skew_25d": opt.get("summary", {}).get("skew_25d_pct"), "uoa": (opt.get("uoa") or [])[:5], "short_float_pct": fund.get("metrics", {}).get("short_percent_of_float"), "insiders_summary": insiders.get("summary"), "cot_regime": (comm.get("cot") or {}).get("regime") if comm else None}, ensure_ascii=False, separators=(",", ":"))
 
     async def _run_analysts():
-        return await asyncio.gather(
-            call_tier_llm(quick_tier, [{"role": "system", "content": "你是 TradingAgents 技术与期权微结构分析师。紧扣价格趋势、RSI/ATR 与做市商 Call/Put Wall、Zero-Gamma Flip、IV 期限结构，给出 220 字以内硬核研报。"}, {"role": "user", "content": f"标的 {symbol} 数据：\n{market_pkt}"}], "ta_analyst_market"),
-            call_tier_llm(quick_tier, [{"role": "system", "content": "你是 TradingAgents 基本面与 SEC 财报分析师。紧扣多季度三表趋势（毛利/FCF/Capex）、Reverse-DCF 隐含增速、SEC 原文与内部人 Form 4，给出 220 字以内硬核研报。"}, {"role": "user", "content": f"标的 {symbol} 数据：\n{fund_pkt}"}], "ta_analyst_fund"),
-            call_tier_llm(quick_tier, [{"role": "system", "content": "你是 TradingAgents 新闻、宏观与大宗分析师。紧扣最新联网催化、Polymarket 宏观赔率与大宗/利率联动，给出 220 字以内硬核研报。"}, {"role": "user", "content": f"标的 {symbol} 数据：\n{news_pkt}"}], "ta_analyst_news"),
-            call_tier_llm(quick_tier, [{"role": "system", "content": "你是 TradingAgents 市场情绪与筹码拥挤分析师。紧扣 P/C 比、25D Skew、UOA 扫单方向、做空比例与高管增减持情绪，给出 180 字以内研报。"}, {"role": "user", "content": f"标的 {symbol} 数据：\n{sent_pkt}"}], "ta_analyst_sentiment"),
-        )
+        coros = [
+            call_tier_llm(extract_tier, [{"role": "system", "content": "你是技术与期权微结构分析师。紧扣价格趋势、RSI/ATR 与做市商 Call/Put Wall、γFlip、IV 结构，给出 200 字以内硬核研报。"}, {"role": "user", "content": f"标的 {symbol}：\n{market_pkt}"}], "ta_analyst_market", max_tokens=450),
+            call_tier_llm(extract_tier, [{"role": "system", "content": "你是新闻、宏观与大宗分析师。紧扣最新联网催化、Polymarket 宏观赔率与大宗/利率联动，给出 200 字以内硬核研报。"}, {"role": "user", "content": f"标的 {symbol}：\n{news_pkt}"}], "ta_analyst_news", max_tokens=450),
+            call_tier_llm(extract_tier, [{"role": "system", "content": "你是市场情绪与筹码拥挤分析师。紧扣 P/C 比、25D Skew、UOA 扫单方向、做空比例与高管增减持情绪，给出 160 字以内研报。"}, {"role": "user", "content": f"标的 {symbol}：\n{sent_pkt}"}], "ta_analyst_sentiment", max_tokens=360),
+        ]
+        if is_equity:
+            coros.append(
+                call_tier_llm(extract_tier, [{"role": "system", "content": "你是基本面与 SEC 财报分析师。紧扣多季度三表趋势（毛利/FCF/Capex）、Reverse-DCF 隐含增速、SEC 原文与内部人 Form 4，给出 200 字以内硬核研报。"}, {"role": "user", "content": f"标的 {symbol}：\n{fund_pkt}"}], "ta_analyst_fund", max_tokens=450)
+            )
+        return await asyncio.gather(*coros)
 
-    analyst_reports = {"market_options": "", "fundamentals": "", "news_macro": "", "sentiment": ""}
-    async for kind, payload in _await_with_heartbeats(_run_analysts(), "Stage 1 · 四大专家分析师", "ta_analysts", "4 位专业分析师并发撰写独立研报中"):
+    analyst_reports = {"market_options": "", "fundamentals": "（非股票标的，跳过股权财报维度）", "news_macro": "", "sentiment": ""}
+    async for kind, payload in _await_with_heartbeats(_run_analysts(), "Stage 1 · 专家分析师阵列", "ta_analysts", "专业分析师并发撰写独立研报中"):
         if kind == "heartbeat":
             yield payload
         else:
-            r_mkt, r_fnd, r_nws, r_snt = payload
-            for r in (r_mkt, r_fnd, r_nws, r_snt):
+            for r in payload:
                 _acc_usage(r)
-            analyst_reports = {
-                "market_options": r_mkt["content"].strip(),
-                "fundamentals": r_fnd["content"].strip(),
-                "news_macro": r_nws["content"].strip(),
-                "sentiment": r_snt["content"].strip(),
-            }
+            analyst_reports["market_options"] = payload[0]["content"].strip()
+            analyst_reports["news_macro"] = payload[1]["content"].strip()
+            analyst_reports["sentiment"] = payload[2]["content"].strip()
+            if is_equity and len(payload) >= 4:
+                analyst_reports["fundamentals"] = payload[3]["content"].strip()
     scratchpad.append("ta_analysts", analyst_reports)
-    yield _sse("status", {"agent": "Stage 1 · 四大专家分析师", "tool": "ta_analysts", "status": "done", "detail": "4 份独立分析师专报已生成并送交研究部"})
+    yield _sse("status", {"agent": "Stage 1 · 专家分析师阵列", "tool": "ta_analysts", "status": "done", "detail": f"{'4' if is_equity else '3'} 份独立分析师专报已生成并送交研究部"})
 
     all_reports_txt = (
-        f"【1. 技术与期权微结构专报】\n{analyst_reports['market_options']}\n\n"
-        f"【2. 基本面与 SEC 三表专报】\n{analyst_reports['fundamentals']}\n\n"
-        f"【3. 宏观大宗与新闻催化专报】\n{analyst_reports['news_macro']}\n\n"
-        f"【4. 情绪与筹码拥挤专报】\n{analyst_reports['sentiment']}"
+        f"【1. 技术与期权】{analyst_reports['market_options']}\n\n"
+        + (f"【2. 基本面三表】{analyst_reports['fundamentals']}\n\n" if is_equity else "")
+        + f"【3. 宏观大宗催化】{analyst_reports['news_macro']}\n\n"
+        + f"【4. 情绪与筹码】{analyst_reports['sentiment']}"
     )
 
     # ── Stage 2: Bull vs Bear 2-Round Debate + Research Manager ──
@@ -342,8 +355,8 @@ async def run_tradingagents_war_room(
 
     async def _run_r1():
         return await asyncio.gather(
-            call_tier_llm(quick_tier, [{"role": "system", "content": "你是 TradingAgents 多头首席研究员 (Bull)。基于 4 位分析师报告，提炼最具爆发力的看涨立论（带数字，260字内）。"}, {"role": "user", "content": f"用户需求：{message}\n\n{all_reports_txt}"}], "ta_bull_open"),
-            call_tier_llm(quick_tier, [{"role": "system", "content": "你是 TradingAgents 做空机构空头杠精 (Bear)。基于 4 位分析师报告，无情撕碎看涨逻辑，指出估值/GEX/IV/基本面致命风险（带数字，260字内）。"}, {"role": "user", "content": f"用户需求：{message}\n\n{all_reports_txt}"}], "ta_bear_open"),
+            call_tier_llm(quick_tier, [{"role": "system", "content": "你是多头首席研究员 (Bull)。基于分析师专报提炼最具爆发力的看涨立论（带数字，220字内）。"}, {"role": "user", "content": f"需求：{message}\n\n{all_reports_txt}"}], "ta_bull_open", max_tokens=420),
+            call_tier_llm(quick_tier, [{"role": "system", "content": "你是做空机构空头杠精 (Bear)。基于分析师专报无情撕碎看涨逻辑，指出估值/GEX/IV/基本面致命风险（带数字，220字内）。"}, {"role": "user", "content": f"需求：{message}\n\n{all_reports_txt}"}], "ta_bear_open", max_tokens=420),
         )
 
     bull_open, bear_open = "", ""
@@ -358,8 +371,8 @@ async def run_tradingagents_war_room(
 
     async def _run_r2():
         return await asyncio.gather(
-            call_tier_llm(quick_tier, [{"role": "system", "content": "你是多头研究员，针锋相对反驳空头的攻击并诚实指出1个真实风险（200字内）。"}, {"role": "user", "content": f"【多头立论】{bull_open}\n\n【空头攻击】{bear_open}"}], "ta_bull_rebut"),
-            call_tier_llm(quick_tier, [{"role": "system", "content": "你是空头杠精，戳破多头立论中最脆弱的2个假设并说明爆仓条件（200字内）。"}, {"role": "user", "content": f"【空头攻击】{bear_open}\n\n【多头立论】{bull_open}"}], "ta_bear_rebut"),
+            call_tier_llm(quick_tier, [{"role": "system", "content": "你是多头研究员，针锋相对反驳空头的攻击并诚实指出1个真实风险（180字内）。"}, {"role": "user", "content": f"【多头立论】{bull_open}\n\n【空头攻击】{bear_open}"}], "ta_bull_rebut", max_tokens=340),
+            call_tier_llm(quick_tier, [{"role": "system", "content": "你是空头杠精，戳破多头立论中最脆弱的2个假设并说明爆仓条件（180字内）。"}, {"role": "user", "content": f"【空头攻击】{bear_open}\n\n【多头立论】{bull_open}"}], "ta_bear_rebut", max_tokens=340),
         )
 
     bull_rebut, bear_rebut = "", ""
@@ -381,15 +394,14 @@ async def run_tradingagents_war_room(
     yield _sse("status", {"agent": "Stage 3 · 交易员 Agent", "tool": "ta_trader", "status": "running", "detail": f"结合 {len(recalled_memories)} 条 BM25 历史情景记忆拟定具体交易提案（入场/期权腿/止损）..."})
 
     trader_prompt = (
-        f"标的：{symbol} | 用户提问：{message} | 周期偏好：{horizon}\n"
-        f"【召回的 BM25 历史情景教训】\n{memories_text}\n\n"
-        f"【四位分析师简报】\n{all_reports_txt}\n\n"
-        f"【红蓝军辩论】\n多头：{bull_open}\n空头：{bear_open}\n多头反驳：{bull_rebut}\n空头反驳：{bear_rebut}\n\n"
-        "请作为专业执行交易员 (Trader Agent)，输出一份可立即落地的交易提案（280字以内）：明确方向（做多/做空/观望/中性收租）、具体载体（正股分批 / 期权具体行权价与到期结构 / 大宗ETF）、建议仓位%、入场区间、止盈与硬止损位。"
+        f"标的：{symbol} | 提问：{message} | 周期：{horizon}\n"
+        f"【BM25 历史教训】\n{memories_text}\n\n"
+        f"【红蓝军核心交锋】\n多头立论：{bull_open}\n空头攻击：{bear_open}\n多头反驳：{bull_rebut}\n空头反驳：{bear_rebut}\n\n"
+        "请作为执行交易员 (Trader)，输出 260 字以内可立即落地的交易提案：方向、具体载体（正股分批 / 期权行权价与到期结构 / 大宗ETF）、建议仓位%、入场区间、止盈与硬止损位。"
     )
     trader_proposal = ""
     async for kind, payload in _await_with_heartbeats(
-        call_tier_llm(quick_tier, [{"role": "system", "content": "你是华尔街实盘交易员 (TradingAgents Trader)，将研究结论转化为具体、可执行、风控清晰的交易提案。"}, {"role": "user", "content": trader_prompt}], "ta_trader"),
+        call_tier_llm(quick_tier, [{"role": "system", "content": "你是华尔街实盘交易员 (TradingAgents Trader)，将研究结论转化为具体、可执行、风控清晰的交易提案。"}, {"role": "user", "content": trader_prompt}], "ta_trader", max_tokens=520),
         "Stage 3 · 交易员 Agent",
         "ta_trader",
         "交易员正在拟定具体实盘提案",
@@ -406,16 +418,16 @@ async def run_tradingagents_war_room(
     plan[2]["status"] = "done"
     plan[3]["status"] = "running"
     yield _sse("plan", {"title": plan_title, "steps": plan})
-    yield _sse("status", {"agent": "Stage 4 · 三方风控委员会", "tool": "ta_risk_debate", "status": "running", "detail": "激进派 vs 保守派 vs 中性派风控官正在结合你的真实持仓 Greeks 并发审理提案..."})
+    yield _sse("status", {"agent": "Stage 4 · 三方风控委员会", "tool": "ta_risk_debate", "status": "running", "detail": f"使用 {extract_model} 并发审理激进/保守/中性三方风控意见..."})
 
-    pf_ctx = json.dumps({"totals": pf.get("totals"), "stress_tests": pf.get("stress_tests"), "positions_count": len(pf.get("positions") or [])}, ensure_ascii=False)
-    risk_input = f"【交易员提案】\n{trader_proposal}\n\n【用户当前真实持仓与黑天鹅压力测试】\n{pf_ctx}\n\n【期权 GEX 与波动率概况】\n{json.dumps(opt.get('summary') or {}, ensure_ascii=False)}"
+    pf_ctx = json.dumps({"totals": pf.get("totals"), "stress_tests": [{"name": s.get("name"), "pnl_usd": s.get("pnl_usd"), "pnl_pct": s.get("pnl_pct")} for s in (pf.get("stress_tests") or [])], "positions_count": len(pf.get("positions") or [])}, ensure_ascii=False, separators=(",", ":"))
+    risk_input = f"【交易员提案】\n{trader_proposal}\n\n【用户持仓与压力测试】\n{pf_ctx}\n\n【期权 GEX】\n{json.dumps(opt.get('summary') or {}, ensure_ascii=False, separators=(',', ':'))}"
 
     async def _run_risk_3way():
         return await asyncio.gather(
-            call_tier_llm(quick_tier, [{"role": "system", "content": "你是激进派风控官 (Risky Analyst)。评估该提案的高赔率与不对称机会，指出过度保守可能错失的收益与如何高效利用杠杆/期权（160字内）。"}, {"role": "user", "content": risk_input}], "ta_risk_risky"),
-            call_tier_llm(quick_tier, [{"role": "system", "content": "你是保守派风控官 (Safe Analyst)。紧盯用户当前组合的 Beta-Weighted Delta、黑天鹅亏损与 IV Crush / 负 Gamma 风险，提出最严苛的减仓、否决或强制对冲要求（160字内）。"}, {"role": "user", "content": risk_input}], "ta_risk_safe"),
-            call_tier_llm(quick_tier, [{"role": "system", "content": "你是中性平衡风控官 (Neutral Analyst)。在激进与保守之间找最优风险收益平衡点，给出折中仓位上限与动态对冲方案（160字内）。"}, {"role": "user", "content": risk_input}], "ta_risk_neutral"),
+            call_tier_llm(extract_tier, [{"role": "system", "content": "你是激进派风控官 (Risky)。评估高赔率与不对称机会，指出如何高效利用杠杆/期权（150字内）。"}, {"role": "user", "content": risk_input}], "ta_risk_risky", max_tokens=320),
+            call_tier_llm(extract_tier, [{"role": "system", "content": "你是保守派风控官 (Safe)。紧盯用户组合 βΔ、黑天鹅亏损与 IV Crush/负 Gamma，提出减仓/否决/强制对冲要求（150字内）。"}, {"role": "user", "content": risk_input}], "ta_risk_safe", max_tokens=320),
+            call_tier_llm(extract_tier, [{"role": "system", "content": "你是中性风控官 (Neutral)。在激进与保守间找最优风险收益平衡，给折中仓位上限与动态对冲方案（150字内）。"}, {"role": "user", "content": risk_input}], "ta_risk_neutral", max_tokens=320),
         )
 
     risk_debate = {"risky": "", "safe": "", "neutral": ""}
@@ -486,13 +498,11 @@ async def run_tradingagents_war_room(
 🛡️ 保守派：{risk_debate['safe']}
 ⚖️ 中性派：{risk_debate['neutral']}
 
-=== 红蓝军研究部交锋 ===
-多头立论：{bull_open}
-空头立论：{bear_open}
+=== 红蓝军交锋摘要 ===
 多头反驳：{bull_rebut}
 空头反驳：{bear_rebut}
 
-=== 历史 BM25 记忆召回 ===
+=== 历史 BM25 记忆 ===
 {memories_text}
 
 === 真实持仓 Greeks & 压力测试 ===
@@ -512,6 +522,7 @@ async def run_tradingagents_war_room(
                     {"role": "user", "content": pm_prompt},
                 ],
                 task_type="ta_pm_verdict",
+                cache_system=True,
             ):
                 await queue.put(("chunk", item))
         except Exception as exc:

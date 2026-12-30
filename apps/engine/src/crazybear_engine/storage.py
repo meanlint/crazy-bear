@@ -1,9 +1,11 @@
 """Local SQLite storage for CrazyBear Terminal (settings, portfolio, theses, usage, sentinel alerts)."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -282,12 +284,22 @@ def init_db() -> None:
         conn.commit()
 
 
+_SETTINGS_LOCK = threading.RLock()
+_SETTINGS_CACHE: dict[str, Any] = {}
+
+
 def get_setting(key: str, default: Any = None) -> Any:
+    with _SETTINGS_LOCK:
+        if key in _SETTINGS_CACHE:
+            return copy.deepcopy(_SETTINGS_CACHE[key])
     with get_conn() as conn:
         row = conn.execute("SELECT value FROM kv_settings WHERE key = ?", (key,)).fetchone()
         if not row:
             return default
-        return json.loads(row["value"])
+        val = json.loads(row["value"])
+    with _SETTINGS_LOCK:
+        _SETTINGS_CACHE[key] = copy.deepcopy(val)
+    return val
 
 
 def set_setting(key: str, value: Any) -> None:
@@ -301,6 +313,8 @@ def set_setting(key: str, value: Any) -> None:
             (key, json.dumps(value, ensure_ascii=False), _now_iso()),
         )
         conn.commit()
+    with _SETTINGS_LOCK:
+        _SETTINGS_CACHE[key] = copy.deepcopy(value)
 
 
 def list_positions() -> list[dict[str, Any]]:

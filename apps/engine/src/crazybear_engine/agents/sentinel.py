@@ -95,56 +95,84 @@ async def run_sentinel_scan() -> dict[str, Any]:
     scans = await asyncio.gather(*[_scan_single_symbol(w) for w in watchlist], return_exceptions=True)
     results = [s for s in scans if isinstance(s, dict)]
 
-    # Optional Tier-3 cheap AI summary pass if configured
+    # Optional Tier-3 cheap AI summary pass: 1 batched JSON call instead of N serial calls!
     tier3_ready = is_tier_configured("sentinel")
     tier1_ready = is_tier_configured("flagship")
     created_alerts: list[dict[str, Any]] = []
+    flagged = [r for r in results if r["score"] >= 45]
 
-    for r in results:
-        if r["score"] < 45:
-            continue
+    batch_summaries: dict[str, str] = {}
+    if tier3_ready and flagged:
+        try:
+            compact_items = [
+                {
+                    "symbol": r["symbol"],
+                    "price": r["price"],
+                    "chg": r["change_pct"],
+                    "rsi": r["rsi14"],
+                    "score": r["score"],
+                    "triggers": r["triggers"],
+                    "gex": r["gex_note"],
+                }
+                for r in flagged
+            ]
+            t3_res = await call_tier_llm(
+                tier="sentinel",
+                task_type="sentinel_screen_batch",
+                max_tokens=min(120 * len(flagged) + 80, 1200),
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "你是极简金融哨兵。针对每个异动标的分别用 1~2 句中文总结要点，严格输出 JSON 对象 {\"SYMBOL\": \"简短总结\"}。",
+                    },
+                    {"role": "user", "content": json.dumps(compact_items, ensure_ascii=False, separators=(",", ":"))},
+                ],
+            )
+            raw_txt = t3_res.get("content", "")
+            s_i, e_i = raw_txt.find("{"), raw_txt.rfind("}")
+            if s_i != -1 and e_i > s_i:
+                parsed_map = json.loads(raw_txt[s_i : e_i + 1])
+                if isinstance(parsed_map, dict):
+                    batch_summaries = {str(k).upper(): str(v).strip() for k, v in parsed_map.items() if v}
+        except Exception:
+            batch_summaries = {}
 
-        summary = " | ".join(r["triggers"])
-        if r["gex_note"]:
-            summary += f" · {r['gex_note']}"
-
-        if tier3_ready:
+    # Run any high-severity Tier-1 Flagship escalations concurrently!
+    escalate_targets = [r for r in flagged if auto_escalate and r["score"] >= threshold]
+    flagship_map: dict[str, str] = {}
+    if escalate_targets and tier1_ready:
+        async def _escalate_one(item: dict[str, Any]) -> tuple[str, str]:
             try:
-                t3_res = await call_tier_llm(
-                    tier="sentinel",
-                    task_type="sentinel_screen",
+                t1_res = await call_tier_llm(
+                    tier="flagship",
+                    task_type="sentinel_escalation",
+                    max_tokens=900,
                     messages=[
-                        {"role": "system", "content": "你是极简金融哨兵。用2句以内中文总结该标的异动要点，不废话。"},
-                        {"role": "user", "content": json.dumps(r, ensure_ascii=False)},
+                        {
+                            "role": "system",
+                            "content": "你是旗舰 CIO 风控专家。廉价哨兵刚捕获重大异动并升级给你，请给出：1) 核心风险定性 2) 立即应对/期权对冲剧本 3) 关键观察价位。精炼硬核。",
+                        },
+                        {"role": "user", "content": json.dumps(item, ensure_ascii=False, separators=(",", ":"))},
                     ],
                 )
-                if t3_res.get("content"):
-                    summary = t3_res["content"].strip()
-            except Exception:
-                pass
+                return item["symbol"], t1_res.get("content", "").strip()
+            except Exception as exc:
+                return item["symbol"], f"旗舰模型升级调用失败: {exc}"
 
-        escalated = False
+        esc_pairs = await asyncio.gather(*[_escalate_one(r) for r in escalate_targets])
+        flagship_map = dict(esc_pairs)
+
+    for r in flagged:
+        summary = batch_summaries.get(r["symbol"]) or (
+            " | ".join(r["triggers"]) + (f" · {r['gex_note']}" if r["gex_note"] else "")
+        )
+        escalated = bool(auto_escalate and r["score"] >= threshold)
         flagship_text = ""
-        if auto_escalate and r["score"] >= threshold:
-            escalated = True
-            if tier1_ready:
-                try:
-                    t1_res = await call_tier_llm(
-                        tier="flagship",
-                        task_type="sentinel_escalation",
-                        messages=[
-                            {
-                                "role": "system",
-                                "content": "你是旗舰 CIO 风控专家。廉价哨兵刚捕获重大异动并升级给你，请给出：1) 核心风险定性 2) 立即应对/期权对冲剧本 3) 关键观察价位。精炼硬核。",
-                            },
-                            {"role": "user", "content": json.dumps(r, ensure_ascii=False)},
-                        ],
-                    )
-                    flagship_text = t1_res.get("content", "").strip()
-                except Exception as exc:
-                    flagship_text = f"旗舰模型升级调用失败: {exc}"
-            else:
-                flagship_text = "已满足升级阈值（Score ≥ 75），配置 Tier 1 旗舰模型 API Key 后将自动生成深度对冲剧本。"
+        if escalated:
+            flagship_text = flagship_map.get(
+                r["symbol"],
+                "已满足升级阈值（Score ≥ 75），配置 Tier 1 旗舰模型 API Key 后将自动生成深度对冲剧本。",
+            )
 
         alert = save_sentinel_alert(
             symbol=r["symbol"],

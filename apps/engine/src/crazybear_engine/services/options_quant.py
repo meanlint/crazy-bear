@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from typing import Any
 
@@ -11,34 +12,34 @@ import pandas as pd
 import yfinance as yf
 from scipy.stats import norm
 
-from .market_data import _cache_get, _cache_set, _safe_float, get_quote_snapshot
+from .market_data import _cache_get, _cache_get_or_load, _cache_set, _safe_float, get_quote_snapshot
 
 RISK_FREE_DEFAULT = 0.043
 
 
 def bs_price_and_greeks(
     spot: np.ndarray | float,
-    strike: float,
-    t_years: float,
-    sigma: float,
+    strike: np.ndarray | float,
+    t_years: np.ndarray | float,
+    sigma: np.ndarray | float,
     opt_type: str = "call",
     r: float = RISK_FREE_DEFAULT,
 ) -> dict[str, Any]:
     """Vectorized Black-Scholes pricing + 1st & 2nd order Greeks (Delta, Gamma, Theta/day, Vega/1%, Vanna)."""
     S = np.asarray(spot, dtype=float)
-    K = max(float(strike), 1e-6)
-    T = max(float(t_years), 1e-6)
-    v = max(float(sigma), 0.01)
+    K = np.maximum(np.asarray(strike, dtype=float), 1e-6)
+    T = np.maximum(np.asarray(t_years, dtype=float), 1e-6)
+    v = np.maximum(np.asarray(sigma, dtype=float), 0.01)
     is_call = opt_type.lower().startswith("c")
 
-    sqrt_t = math.sqrt(T)
+    sqrt_t = np.sqrt(T)
     d1 = (np.log(np.maximum(S, 1e-6) / K) + (r + 0.5 * v * v) * T) / (v * sqrt_t)
     d2 = d1 - v * sqrt_t
 
     pdf_d1 = norm.pdf(d1)
     cdf_d1 = norm.cdf(d1)
     cdf_d2 = norm.cdf(d2)
-    disc = math.exp(-r * T)
+    disc = np.exp(-r * T)
 
     if is_call:
         price = S * cdf_d1 - K * disc * cdf_d2
@@ -126,11 +127,20 @@ def get_options_intelligence(symbol: str, max_expiries: int = 5) -> dict[str, An
 
     low_bound = spot * 0.78
     high_bound = spot * 1.22
+    fallback_iv = max(quote.get("hv20_pct", 30.0) / 100.0, 0.25)
 
-    for exp_idx, exp in enumerate(selected_exps):
+    # Fetch all selected expiry option chains in parallel instead of serial HTTP round-trips!
+    def _fetch_exp_chain(exp_str: str):
         try:
-            chain = ticker.option_chain(exp)
+            return exp_str, yf.Ticker(opt_sym).option_chain(exp_str)
         except Exception:
+            return exp_str, None
+
+    with ThreadPoolExecutor(max_workers=min(5, len(selected_exps))) as pool:
+        chains_by_exp = list(pool.map(_fetch_exp_chain, selected_exps))
+
+    for exp_idx, (exp, chain) in enumerate(chains_by_exp):
+        if chain is None:
             continue
         dte = _dte_from_str(exp)
         t_years = max(dte / 365.0, 1 / 365.0)
@@ -144,51 +154,64 @@ def get_options_intelligence(symbol: str, max_expiries: int = 5) -> dict[str, An
         for opt_type, df in (("call", chain.calls), ("put", chain.puts)):
             if df is None or df.empty:
                 continue
-            for _, row in df.iterrows():
-                strike = _safe_float(row.get("strike"))
-                if strike < low_bound or strike > high_bound:
-                    continue
-                oi = int(_safe_float(row.get("openInterest")))
-                vol = int(_safe_float(row.get("volume")))
-                iv = _safe_float(row.get("impliedVolatility"))
-                # Filter corrupt Yahoo IV (0 or >400%)
-                if iv <= 0.01 or iv > 4.0:
-                    iv = max(quote.get("hv20_pct", 30.0) / 100.0, 0.25)
+            strikes_raw = pd.to_numeric(df["strike"], errors="coerce")
+            mask = (strikes_raw >= low_bound) & (strikes_raw <= high_bound)
+            sub = df.loc[mask]
+            if sub.empty:
+                continue
 
-                bid = _safe_float(row.get("bid"))
-                ask = _safe_float(row.get("ask"))
-                last_p = _safe_float(row.get("lastPrice"))
-                mid = (bid + ask) / 2.0 if (bid > 0 and ask > 0) else last_p
+            strikes = pd.to_numeric(sub["strike"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+            ois = pd.to_numeric(sub["openInterest"], errors="coerce").fillna(0).to_numpy(dtype=int)
+            vols = pd.to_numeric(sub["volume"], errors="coerce").fillna(0).to_numpy(dtype=int)
+            ivs = pd.to_numeric(sub["impliedVolatility"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+            ivs = np.where((ivs <= 0.01) | (ivs > 4.0), fallback_iv, ivs)
 
-                greeks = bs_price_and_greeks(spot, strike, t_years, iv, opt_type)
-                gamma = float(greeks["gamma"])
-                delta = float(greeks["delta"])
-                vanna = float(greeks["vanna"])
+            bids = pd.to_numeric(sub["bid"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+            asks = pd.to_numeric(sub["ask"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+            lasts = pd.to_numeric(sub["lastPrice"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+            mids = np.where((bids > 0) & (asks > 0), (bids + asks) * 0.5, lasts)
 
-                # Dealer positioning convention: Call GEX positive, Put GEX negative ($M per 1% spot move)
-                sign = 1.0 if opt_type == "call" else -1.0
-                gex_usd = sign * gamma * oi * 100.0 * spot * spot * 0.01
-                dex_usd = sign * abs(delta) * oi * 100.0 * spot
+            # Single vectorized Black-Scholes pass over all strikes in this expiry!
+            greeks = bs_price_and_greeks(spot, strikes, t_years, ivs, opt_type)
+            gammas = np.asarray(greeks["gamma"], dtype=float)
+            deltas = np.asarray(greeks["delta"], dtype=float)
+            vannas = np.asarray(greeks["vanna"], dtype=float)
+
+            sign = 1.0 if opt_type == "call" else -1.0
+            gex_ms = (sign * gammas * ois * 100.0 * spot * spot * 0.01) / 1e6
+            dex_ms = (sign * np.abs(deltas) * ois * 100.0 * spot) / 1e6
+            dists = np.abs(strikes - spot)
+            notionals = vols * mids * 100.0
+            opt_upper = opt_type.upper()
+            sent_label = "看涨扫单" if opt_type == "call" else "看跌保护/押注"
+
+            for i in range(len(strikes)):
+                st = float(strikes[i])
+                oi = int(ois[i])
+                vol = int(vols[i])
+                iv = float(ivs[i])
+                mid = float(mids[i])
+                dist = float(dists[i])
+                notional = float(notionals[i])
 
                 all_rows.append(
                     {
                         "expiry": exp,
                         "dte": dte,
                         "type": opt_type,
-                        "strike": round(strike, 2),
+                        "strike": round(st, 2),
                         "oi": oi,
                         "volume": vol,
                         "iv": iv,
                         "mid": round(mid, 2),
-                        "delta": round(delta, 3),
-                        "gamma": gamma,
-                        "vanna": vanna,
-                        "gex_m": gex_usd / 1e6,
-                        "dex_m": dex_usd / 1e6,
+                        "delta": round(float(deltas[i]), 3),
+                        "gamma": float(gammas[i]),
+                        "vanna": float(vannas[i]),
+                        "gex_m": float(gex_ms[i]),
+                        "dex_m": float(dex_ms[i]),
                     }
                 )
 
-                dist = abs(strike - spot)
                 if dist / spot < 0.035 and (oi > 10 or vol > 10):
                     exp_atm_ivs.append(iv * 100.0)
                 if opt_type == "call" and dist < min_call_dist and mid > 0:
@@ -198,23 +221,21 @@ def get_options_intelligence(symbol: str, max_expiries: int = 5) -> dict[str, An
                     min_put_dist = dist
                     atm_put_mid = mid
 
-                # Detect Unusual Option Activity (UOA)
-                notional = vol * mid * 100.0
                 if vol >= 150 and notional >= 50_000 and (oi == 0 or vol / max(oi, 1) >= 1.2):
                     uoa_candidates.append(
                         {
                             "symbol": opt_sym,
                             "expiry": exp,
                             "dte": dte,
-                            "type": opt_type.upper(),
-                            "strike": round(strike, 2),
+                            "type": opt_upper,
+                            "strike": round(st, 2),
                             "volume": vol,
                             "oi": oi,
                             "vol_oi_ratio": round(vol / max(oi, 1), 2),
                             "iv_pct": round(iv * 100.0, 1),
                             "mid": round(mid, 2),
                             "notional_usd": round(notional, 0),
-                            "sentiment": "看涨扫单" if opt_type == "call" else "看跌保护/押注",
+                            "sentiment": sent_label,
                         }
                     )
 

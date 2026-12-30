@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from "dockview";
 import { ChartPanel } from "@/components/panels/ChartPanel";
 import { CommoditiesMacroPanel } from "@/components/panels/CommoditiesMacroPanel";
@@ -10,13 +10,38 @@ import { OptionsLabPanel } from "@/components/panels/OptionsLabPanel";
 import { PortfolioRiskPanel } from "@/components/panels/PortfolioRiskPanel";
 import { useTerminalStore, type WorkspacePreset } from "@/store/terminalStore";
 
+function usePanelVisible(props: IDockviewPanelProps): boolean {
+  const [visible, setVisible] = useState<boolean>(() => Boolean(props.api.isVisible));
+  useEffect(() => {
+    setVisible(Boolean(props.api.isVisible));
+    const disp = props.api.onDidVisibilityChange((e) => setVisible(Boolean(e.isVisible)));
+    return () => disp.dispose();
+  }, [props.api]);
+  return visible;
+}
+
+const CommoditiesPanelHost: React.FunctionComponent<IDockviewPanelProps> = (props) => {
+  const isVisible = usePanelVisible(props);
+  return <CommoditiesMacroPanel isVisible={isVisible} />;
+};
+
+const FundamentalsPanelHost: React.FunctionComponent<IDockviewPanelProps> = (props) => {
+  const isVisible = usePanelVisible(props);
+  return <FundamentalsPanel isVisible={isVisible} />;
+};
+
+const RadarPanelHost: React.FunctionComponent<IDockviewPanelProps> = (props) => {
+  const isVisible = usePanelVisible(props);
+  return <OpportunityRadarPanel isVisible={isVisible} />;
+};
+
 const PANEL_COMPONENTS: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
   chart: () => <ChartPanel />,
   options: () => <OptionsLabPanel />,
-  commodities: () => <CommoditiesMacroPanel />,
-  fundamentals: () => <FundamentalsPanel />,
+  commodities: CommoditiesPanelHost,
+  fundamentals: FundamentalsPanelHost,
   portfolio: () => <PortfolioRiskPanel />,
-  radar: () => <OpportunityRadarPanel />,
+  radar: RadarPanelHost,
 };
 
 function applyPresetLayout(api: DockviewApi, preset: WorkspacePreset) {

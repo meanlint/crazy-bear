@@ -55,8 +55,8 @@ class DexterScratchpad:
         )
 
     @staticmethod
-    def compact_messages(messages: list[dict[str, Any]], char_budget: int = 34000) -> None:
-        """Anthropic/Dexter-style context compaction: trims oldest bulky tool payloads once budget exceeded."""
+    def compact_messages(messages: list[dict[str, Any]], char_budget: int = 24000) -> None:
+        """Token-efficient context compaction: trims oldest bulky tool payloads once budget exceeded."""
         total = sum(len(str(m.get("content", ""))) for m in messages)
         if total <= char_budget:
             return
@@ -64,10 +64,9 @@ class DexterScratchpad:
             msg = messages[idx]
             if msg.get("role") == "tool":
                 raw = str(msg.get("content", ""))
-                if len(raw) > 950:
+                if len(raw) > 850:
                     msg["content"] = (
-                        f"[Dexter Scratchpad 已压缩 · 原 {len(raw)} 字符，完整记录已落盘 .jsonl] "
-                        f"{raw[:780]} ..."
+                        f"[Scratchpad已压缩·原{len(raw)}字] {raw[:680]} ..."
                     )
                     total = sum(len(str(m.get("content", ""))) for m in messages)
                     if total <= char_budget:

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   BookOpenCheck,
   ExternalLink,
@@ -15,13 +15,14 @@ import { api } from "@/lib/api";
 import { signColorClass } from "@/lib/format";
 import { useTerminalStore } from "@/store/terminalStore";
 
-export function FundamentalsPanel() {
+export function FundamentalsPanel({ isVisible = true }: { isVisible?: boolean }) {
   const { activeSymbol, colorMode, dispatchCopilotPrompt } = useTerminalStore();
 
   const [wacc, setWacc] = useState(9.5);
   const [termG, setTermG] = useState(3.0);
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const lastLoadedKeyRef = useRef<string>("");
 
   // Add thesis drawer
   const [showAddThesis, setShowAddThesis] = useState(false);
@@ -31,6 +32,7 @@ export function FundamentalsPanel() {
   const [stopPrice, setStopPrice] = useState("");
 
   const load = (sym: string, w: number, tg: number) => {
+    lastLoadedKeyRef.current = `${sym}:${w}:${tg}`;
     setLoading(true);
     api
       .getFundamentals(sym, w, tg)
@@ -40,9 +42,13 @@ export function FundamentalsPanel() {
   };
 
   useEffect(() => {
+    if (!isVisible) return;
+    const reqKey = `${activeSymbol}:${wacc}:${termG}`;
+    if (lastLoadedKeyRef.current === reqKey && data) return;
     const t = setTimeout(() => load(activeSymbol, wacc, termG), 140);
     return () => clearTimeout(t);
-  }, [activeSymbol, wacc, termG]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSymbol, wacc, termG, isVisible]);
 
   const handleSaveThesis = async (e: React.FormEvent) => {
     e.preventDefault();

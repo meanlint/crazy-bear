@@ -22,12 +22,22 @@ def _parse_frontmatter(raw: str) -> tuple[dict[str, str], str]:
     return meta, m.group(2).strip()
 
 
+_SKILLS_CACHE_SIG: tuple[tuple[str, int], ...] | None = None
+_SKILLS_CACHE_DATA: list[dict[str, Any]] = []
+
+
 def discover_skills() -> list[dict[str, Any]]:
-    """Dynamically scan /skills/*/SKILL.md so users can drop custom trading playbooks at runtime."""
+    """Dynamically scan /skills/*/SKILL.md with mtime caching (hot-reloadable at zero disk overhead)."""
+    global _SKILLS_CACHE_SIG, _SKILLS_CACHE_DATA
     if not SKILLS_DIR.exists():
         return []
+    paths = sorted(SKILLS_DIR.glob("*/SKILL.md"))
+    sig = tuple((str(p), p.stat().st_mtime_ns) for p in paths)
+    if sig == _SKILLS_CACHE_SIG:
+        return _SKILLS_CACHE_DATA
+
     out: list[dict[str, Any]] = []
-    for path in sorted(SKILLS_DIR.glob("*/SKILL.md")):
+    for path in paths:
         try:
             raw = path.read_text(encoding="utf-8")
             meta, body = _parse_frontmatter(raw)
@@ -43,6 +53,8 @@ def discover_skills() -> list[dict[str, Any]]:
             )
         except Exception:
             continue
+    _SKILLS_CACHE_SIG = sig
+    _SKILLS_CACHE_DATA = out
     return out
 
 

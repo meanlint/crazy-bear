@@ -8,40 +8,45 @@ import yfinance as yf
 from scipy.optimize import brentq
 
 from ..storage import get_setting, list_theses
-from .market_data import _cache_get, _cache_set, _safe_float, get_quote_snapshot
+from .market_data import _cache_get, _cache_get_or_load, _cache_set, _safe_float, get_quote_snapshot, get_ticker_info
 
 
 def _sec_filings_via_edgartools(symbol: str, limit: int = 12) -> list[dict[str, Any]]:
-    """Fetch official SEC EDGAR filings with exact accession numbers & clickable sec.gov URLs via edgartools."""
-    try:
-        from edgar import Company, set_identity
+    """Fetch official SEC EDGAR filings with exact accession numbers & clickable sec.gov URLs via edgartools (15m cached)."""
+    sym = symbol.upper().strip()
 
-        keys = get_setting("data_keys", {}) or {}
-        identity = keys.get("edgar_identity") or "CrazyBearQuant research@crazybear.local"
-        set_identity(identity)
+    def _load() -> list[dict[str, Any]]:
+        try:
+            from edgar import Company, set_identity
 
-        company = Company(symbol)
-        filings = company.get_filings(form=["10-K", "10-Q", "8-K", "4"]).head(limit)
-        out: list[dict[str, Any]] = []
-        for f in filings:
-            acc = str(getattr(f, "accession_no", "") or getattr(f, "accession_number", ""))
-            url = str(getattr(f, "filing_url", "") or getattr(f, "homepage_url", ""))
-            form = str(getattr(f, "form", ""))
-            fdate = str(getattr(f, "filing_date", ""))
-            desc = str(getattr(f, "primary_doc_description", "") or form)
-            out.append(
-                {
-                    "form": form,
-                    "filing_date": fdate,
-                    "accession_no": acc,
-                    "description": desc,
-                    "url": url,
-                    "citation": f"SEC {form} ({fdate}) #{acc[-10:] if acc else 'EDGAR'}",
-                }
-            )
-        return out
-    except Exception:
-        return []
+            keys = get_setting("data_keys", {}) or {}
+            identity = keys.get("edgar_identity") or "CrazyBearQuant research@crazybear.local"
+            set_identity(identity)
+
+            company = Company(sym)
+            filings = company.get_filings(form=["10-K", "10-Q", "8-K", "4"]).head(limit)
+            out: list[dict[str, Any]] = []
+            for f in filings:
+                acc = str(getattr(f, "accession_no", "") or getattr(f, "accession_number", ""))
+                url = str(getattr(f, "filing_url", "") or getattr(f, "homepage_url", ""))
+                form = str(getattr(f, "form", ""))
+                fdate = str(getattr(f, "filing_date", ""))
+                desc = str(getattr(f, "primary_doc_description", "") or form)
+                out.append(
+                    {
+                        "form": form,
+                        "filing_date": fdate,
+                        "accession_no": acc,
+                        "description": desc,
+                        "url": url,
+                        "citation": f"SEC {form} ({fdate}) #{acc[-10:] if acc else 'EDGAR'}",
+                    }
+                )
+            return out
+        except Exception:
+            return []
+
+    return _cache_get_or_load(f"sec_filings:{sym}:{limit}", ttl=900.0, loader=_load)
 
 
 def compute_reverse_dcf(
@@ -133,11 +138,7 @@ def get_fundamentals_dossier(symbol: str, wacc_pct: float = 9.5, terminal_growth
         return cached
 
     quote = get_quote_snapshot(sym)
-    info: dict[str, Any] = {}
-    try:
-        info = yf.Ticker(sym).info or {}
-    except Exception:
-        info = {}
+    info = get_ticker_info(sym)
 
     is_equity = quote.get("quote_type") == "EQUITY" and "=F" not in sym and not sym.startswith("^")
     market_cap = _safe_float(info.get("marketCap"))

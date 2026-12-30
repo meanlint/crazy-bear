@@ -13,8 +13,8 @@ import re
 import time
 from typing import Any, AsyncGenerator
 
-from ..router import call_tier_llm, get_tier_config, is_tier_configured
-from ..tools import AGENT_TOOL_SCHEMAS, execute_tool
+from ..router import call_tier_llm, get_tier_config, is_tier_configured, stream_tier_llm
+from ..tools import AGENT_TOOL_SCHEMAS, execute_tool, select_tools_for_groups
 from .scratchpad import DexterScratchpad
 from .skills import get_skills_catalog_prompt
 
@@ -102,6 +102,7 @@ async def triage_user_query(
         '  "switch_preset": "仅当明显需要切换整个工作台预设时填 short / medium / long，否则填 null",\n'
         '  "focus_panel": "最应聚焦的前端面板：chart / options / commodities / fundamentals / portfolio / radar，无需切换填 null",\n'
         '  "suggested_skill": "最匹配的技能名（dcf-valuation / earnings-options-crush / wheel-income / commodity-macro-cycle / peer-comps），无匹配填 null",\n'
+        '  "tool_groups": ["按需选择最小工具组数组：纯概念百科/闲聊/无需查实时数据的追问必须填 [\\"none\\"]；需要查实时数据时从 market / options / fundamentals / commodities / web / portfolio / screener 中选 1~3 个（不确定可填 all）"],\n'
         '  "escalate_to_war_room": false,\n'
         '  "steps": ["仅当 complexity=deep 时给出 3~4 条研究步骤（每条<=22字）；simple 时必须返回空数组 []。注意：若 scope=general，步骤中绝对不要提及屏幕当前股票！"]\n'
         "}\n"
@@ -114,8 +115,9 @@ async def triage_user_query(
         res = await call_tier_llm(
             tier=triage_tier,
             task_type="dexter_triage",
+            max_tokens=360,
             messages=[
-                {"role": "system", "content": "你是极速金融意图路由中枢，精准判断问题是否与当前屏幕标的有关，只输出合法 JSON。"},
+                {"role": "system", "content": "你是极速金融意图路由中枢，精准判断问题是否与当前屏幕标的有关及所需最小工具组，只输出合法 JSON。"},
                 {"role": "user", "content": prompt},
             ],
         )
@@ -146,6 +148,15 @@ async def triage_user_query(
                 scope = "active_symbol"
 
             inferred_h = _clean_opt(parsed.get("horizon"), {"short", "medium", "long", "auto"}) or horizon
+            allowed_groups = {"none", "market", "options", "fundamentals", "commodities", "web", "portfolio", "screener", "all"}
+            raw_groups = parsed.get("tool_groups")
+            tool_groups = (
+                [str(g).strip().lower() for g in raw_groups if str(g).strip().lower() in allowed_groups]
+                if isinstance(raw_groups, list)
+                else []
+            )
+            if not tool_groups:
+                tool_groups = ["all"] if parsed["complexity"] == "deep" else ["market", "web"]
 
             return {
                 "scope": scope,
@@ -156,6 +167,7 @@ async def triage_user_query(
                 "switch_preset": _clean_opt(parsed.get("switch_preset"), {"short", "medium", "long"}),
                 "focus_panel": _clean_opt(parsed.get("focus_panel"), {"chart", "options", "commodities", "fundamentals", "portfolio", "radar"}),
                 "suggested_skill": _clean_opt(parsed.get("suggested_skill")),
+                "tool_groups": tool_groups,
                 "escalate_to_war_room": bool(parsed.get("escalate_to_war_room", False)) and scope != "general",
                 "steps": steps,
                 "triage_tier": triage_tier,
@@ -174,6 +186,7 @@ async def triage_user_query(
         "switch_preset": None,
         "focus_panel": None,
         "suggested_skill": None,
+        "tool_groups": ["market", "web"],
         "escalate_to_war_room": False,
         "steps": [],
         "triage_tier": triage_tier,
@@ -188,6 +201,7 @@ async def _self_validate(user_query: str, draft: str, tools_called: list[str], h
         res = await call_tier_llm(
             tier=helper_tier,
             task_type="dexter_verify",
+            max_tokens=240,
             messages=[
                 {"role": "system", "content": "你是 Dexter 量化投研质量审查官，只输出 JSON。"},
                 {
@@ -195,7 +209,7 @@ async def _self_validate(user_query: str, draft: str, tools_called: list[str], h
                     "content": (
                         f"用户问题：{user_query}\n"
                         f"已调用工具：{', '.join(tools_called) or '无'}\n"
-                        f"回复草稿（前 2500 字）：\n{draft[:2500]}\n\n"
+                        f"回复草稿（前 2000 字）：\n{draft[:2000]}\n\n"
                         "快速审查：1) 关键数字是否都有实盘工具依据？2) 是否漏查了用户最关心的三表/期权GEX/大宗/联网催化？3) 是否有明确风险与失效止损？\n"
                         '输出严格 JSON：{"passed": true/false, "score": 0-100, "summary": "一句话结论", "missing_action": "未通过时具体补调哪个工具查什么；通过则留空"}'
                     ),
@@ -265,14 +279,15 @@ async def run_dexter_research_stream(
     total_ct = 0
     total_cost = 0.0
 
-    # 1. Semantic Scope + Complexity Triage via Tier-3 Lightweight Model
+    # 1. Semantic Scope + Complexity + Tool-Group Triage via Tier-3 Lightweight Model
     is_deep_task = False
     plan_steps: list[dict[str, Any]] = []
     suggested_skill: str | None = None
     effective_horizon = horizon
     scope = "active_symbol" if symbol else "general"
+    tool_groups: list[str] | None = None
 
-    if mode in ("flagship", "balanced"):
+    if mode in ("flagship", "balanced", "sentinel"):
         triage = precomputed_triage
         if triage is None:
             triage = await triage_user_query(message, history, symbol or "", horizon, tier)
@@ -286,13 +301,27 @@ async def run_dexter_research_stream(
             symbol = None
             target_label = "综合/全市场"
 
-        is_deep_task = triage.get("complexity") == "deep"
-        plan_steps = triage.get("steps") or []
+        is_deep_task = triage.get("complexity") == "deep" and mode != "sentinel"
+        plan_steps = triage.get("steps") or [] if is_deep_task else []
         suggested_skill = triage.get("suggested_skill")
         effective_horizon = triage.get("horizon") or horizon
-        scratchpad.append("triage", {"scope": scope, "complexity": triage.get("complexity"), "reason": triage.get("reason"), "horizon": effective_horizon, "suggested_skill": suggested_skill, "steps": plan_steps})
+        tool_groups = triage.get("tool_groups")
+        scratchpad.append(
+            "triage",
+            {
+                "scope": scope,
+                "complexity": triage.get("complexity"),
+                "reason": triage.get("reason"),
+                "horizon": effective_horizon,
+                "suggested_skill": suggested_skill,
+                "tool_groups": tool_groups,
+                "steps": plan_steps,
+            },
+        )
 
-        skill_note = f" · 预匹配技能 `{suggested_skill}`" if suggested_skill else ""
+        active_tools = select_tools_for_groups(tool_groups, include_skill=bool(suggested_skill))
+        tool_note = " · 零工具流式直答" if not active_tools else f" · 精选 {len(active_tools)}/{len(AGENT_TOOL_SCHEMAS)} 工具"
+        skill_note = f" · 技能 `{suggested_skill}`" if suggested_skill else ""
         scope_note = "脱离主屏独立回答" if scope == "general" else f"聚焦 {target_label}"
         if is_deep_task and plan_steps:
             plan_steps[0]["status"] = "running"
@@ -303,7 +332,7 @@ async def run_dexter_research_stream(
                     "agent": f"语义路由 ({triage.get('triage_tier', 'sentinel').upper()})",
                     "tool": "dexter_triage",
                     "status": "done",
-                    "detail": f"深度研判 · {scope_note} ({triage.get('reason', '多维研究')}{skill_note}) → {len(plan_steps)} 步计划",
+                    "detail": f"深度研判 · {scope_note} ({triage.get('reason', '多维研究')}{skill_note}{tool_note}) → {len(plan_steps)} 步计划",
                 },
             )
         else:
@@ -313,46 +342,98 @@ async def run_dexter_research_stream(
                     "agent": f"语义路由 ({triage.get('triage_tier', 'sentinel').upper()})",
                     "tool": "dexter_triage",
                     "status": "done",
-                    "detail": f"轻量直答 · {scope_note} ({triage.get('reason', '快速问答')}) → 跳过规划与自检",
+                    "detail": f"轻量直答 · {scope_note} ({triage.get('reason', '快速问答')}{tool_note})",
                 },
             )
+    else:
+        active_tools = AGENT_TOOL_SCHEMAS
 
-    skills_catalog = get_skills_catalog_prompt()
+    # 2. Static vs Dynamic Prompt Separation (preserves KV Prefix Cache & Anthropic Prompt Caching!)
+    skills_catalog = get_skills_catalog_prompt() if active_tools else ""
+    static_sys_content = DEXTER_SYSTEM_PROMPT + (f"\n\n{skills_catalog}" if skills_catalog else "")
+
     plan_text = "\n".join(f"- {p['title']}" for p in plan_steps) if plan_steps else ""
-    skill_hint_line = f"\n[语义路由预匹配技能] 推荐优先调用 `load_skill(skill_name=\"{suggested_skill}\")` 严格按其机构 SOP 执行。" if suggested_skill else ""
+    skill_hint_line = (
+        f"\n[预匹配技能] 优先调用 `load_skill(skill_name=\"{suggested_skill}\")` 按其 SOP 执行。"
+        if suggested_skill and active_tools
+        else ""
+    )
 
     if symbol:
-        context_block = (
-            f"\n\n[屏幕实时上下文] 当前研究目标标的: {symbol} | 周期: {effective_horizon} | "
-            f"预设: {ui_context.get('preset', 'short')} | 摘要: {json.dumps(ui_context, ensure_ascii=False)[:800]}"
+        compact_ui = json.dumps(ui_context, ensure_ascii=False, separators=(",", ":"))[:600]
+        dynamic_prefix = (
+            f"[实时上下文] 目标标的: {symbol} | 周期: {effective_horizon} | "
+            f"预设: {ui_context.get('preset', 'short')} | 摘要: {compact_ui}"
         )
     else:
         clean_ctx = {"portfolio_totals": ui_context.get("portfolio_totals")} if ui_context.get("portfolio_totals") else {}
-        context_block = (
-            f"\n\n[独立上下文模式] 本轮提问属于通用/全市场/跨标的/宏观或概念问题，**与用户左侧主界面当前打开的个股完全无关**！"
-            f"严禁强行关联或拉取主界面无关个股的数据，请纯粹围绕用户问题作答。周期偏好: {effective_horizon}。"
-            + (f" 账户持仓概况: {json.dumps(clean_ctx, ensure_ascii=False)}" if clean_ctx else "")
+        dynamic_prefix = (
+            f"[独立上下文] 本轮为通用/跨标的/宏观或概念提问，与左侧主界面个股无关，严禁强行关联屏幕个股。周期: {effective_horizon}。"
+            + (f" 持仓概况: {json.dumps(clean_ctx, ensure_ascii=False, separators=(',', ':'))}" if clean_ctx else "")
         )
+    if skill_hint_line:
+        dynamic_prefix += skill_hint_line
+    if plan_text:
+        dynamic_prefix += f"\n[本次研究计划]\n{plan_text}"
+    elif active_tools:
+        dynamic_prefix += "\n[轻量模式：直接精炼作答，如无必要不调用冗余工具]"
 
-    sys_content = (
-        DEXTER_SYSTEM_PROMPT
-        + (f"\n\n{skills_catalog}" if skills_catalog else "")
-        + context_block
-        + skill_hint_line
-        + (f"\n[本次深度研究计划]\n{plan_text}" if plan_text else "\n[当前为轻量快速问答，请直接精炼作答，如无必要不要过度调用冗余工具]")
-    )
+    # Tiered history truncation: keep recent 6 turns, full latest assistant (1800 chars), compact older turns (550 chars)
+    messages: list[dict[str, Any]] = [{"role": "system", "content": static_sys_content}]
+    recent_hist = [h for h in history[-6:] if h.get("role") in ("user", "assistant") and h.get("content")]
+    for idx_h, h in enumerate(recent_hist):
+        is_latest_pair = idx_h >= len(recent_hist) - 2
+        cap = 1800 if is_latest_pair else 550
+        txt = str(h["content"])
+        if len(txt) > cap:
+            txt = txt[:cap] + "…(历史已精简)"
+        messages.append({"role": h["role"], "content": txt})
+    messages.append({"role": "user", "content": f"{dynamic_prefix}\n\n{message}"})
 
-    messages: list[dict[str, Any]] = [{"role": "system", "content": sys_content}]
-    for h in history[-8:]:
-        if h.get("role") in ("user", "assistant") and h.get("content"):
-            messages.append({"role": h["role"], "content": h["content"][:3000]})
-    messages.append({"role": "user", "content": message})
+    # Fast-Path: Zero-Tool Pure Conceptual / Chat Query -> TRUE Token-by-Token Streaming!
+    if not active_tools:
+        fast_agent = f"Dexter 直答流 ({tier.upper()})"
+        yield _sse("status", {"agent": fast_agent, "tool": "dexter_stream", "status": "running", "detail": f"{model_name} · 零工具流式输出中..."})
+        try:
+            async for item in stream_tier_llm(
+                tier=tier,
+                messages=messages,
+                task_type=f"dexter_{mode}_direct",
+                cache_system=True,
+            ):
+                itype = item.get("type")
+                if itype == "reasoning":
+                    yield _sse("reasoning", {"delta": item.get("delta", "")})
+                elif itype == "content":
+                    yield _sse("token", {"delta": item.get("delta", "")})
+                elif itype == "done":
+                    u = item.get("usage") or {}
+                    total_pt += int(u.get("prompt_tokens", 0) or 0)
+                    total_ct += int(u.get("completion_tokens", 0) or 0)
+                    total_cost += float(u.get("cost_usd", 0.0) or 0.0)
+                    yield _sse(
+                        "usage",
+                        {
+                            "tier": tier,
+                            "model": item.get("model", model_name),
+                            "prompt_tokens": total_pt,
+                            "completion_tokens": total_ct,
+                            "cost_usd": round(total_cost, 6),
+                        },
+                    )
+                    scratchpad.append("final", {"content_chars": len(item.get("content", "")), "cost_usd": round(total_cost, 6)})
+            yield _sse("status", {"agent": fast_agent, "tool": "dexter_stream", "status": "done", "detail": "零工具极速流式直答完成"})
+        except Exception as exc:
+            yield _sse("status", {"agent": fast_agent, "tool": "dexter_stream", "status": "error", "detail": str(exc)[:180]})
+            yield _sse("token", {"delta": f"⚠️ 调用 `{model_name}` 出错：`{exc}`"})
+        yield _sse("done", {"tier": tier, "model": model_name, "scratchpad_id": scratchpad.run_id})
+        return
 
     self_validated = False
     max_iterations = 10 if is_deep_task else 4
 
     for step in range(max_iterations):
-        DexterScratchpad.compact_messages(messages, char_budget=34000)
+        DexterScratchpad.compact_messages(messages, char_budget=24000)
         step_tool = f"dexter_iter_{step + 1}"
         step_agent = f"Dexter 主脑 ({tier.upper()})"
         base_msg = "执行技能与工具规划" if step == 0 else f"第 {step + 1} 轮交叉推演与工具校验"
@@ -365,7 +446,8 @@ async def run_dexter_research_stream(
                     tier=tier,
                     messages=messages,
                     task_type=f"dexter_{mode}",
-                    tools=AGENT_TOOL_SCHEMAS,
+                    tools=active_tools,
+                    cache_system=True,
                 ),
                 agent=step_agent,
                 tool=step_tool,
@@ -467,7 +549,10 @@ async def run_dexter_research_stream(
             }
         )
 
-        for tc in tool_calls:
+        # Execute all tool_calls in this batch concurrently via asyncio.gather (2x-4x faster!)
+        parsed_calls: list[tuple[Any, str, dict[str, Any], dict[str, Any] | None]] = []
+        run_indices: list[int] = []
+        for idx_tc, tc in enumerate(tool_calls):
             t_name = tc.function.name
             try:
                 t_args = json.loads(tc.function.arguments or "{}")
@@ -478,26 +563,52 @@ async def run_dexter_research_stream(
             if t_name == "load_skill":
                 sk = str(t_args.get("skill_name", "")).lower().strip()
                 if sk in scratchpad.loaded_skills:
-                    t_result = {"ok": True, "note": f"技能 {sk} 已在本轮加载过，请直接按其 SOP 执行后续工具。"}
-                    messages.append({"role": "tool", "tool_call_id": tc.id, "name": t_name, "content": json.dumps(t_result, ensure_ascii=False)})
+                    parsed_calls.append((tc, t_name, t_args, {"ok": True, "note": f"技能 {sk} 已在本轮加载过，请直接按其 SOP 执行后续工具。"}))
                     continue
                 scratchpad.loaded_skills.add(sk)
 
-            yield _sse("status", {"agent": "Dexter 工具节点", "tool": t_name, "status": "running", "detail": f"执行 {t_name}({json.dumps(t_args, ensure_ascii=False)[:90]})"})
-            t_result = {}
-            gen_ui = None
-            ui_action = None
+            parsed_calls.append((tc, t_name, t_args, None))
+            run_indices.append(idx_tc)
+            yield _sse("status", {"agent": "Dexter 工具节点", "tool": t_name, "status": "running", "detail": f"执行 {t_name}({json.dumps(t_args, ensure_ascii=False, separators=(',', ':'))[:80]})"})
+
+        batch_results: dict[int, tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]] = {}
+        if run_indices:
+            async def _run_batch():
+                coros = [execute_tool(parsed_calls[i][1], parsed_calls[i][2]) for i in run_indices]
+                return await asyncio.gather(*coros, return_exceptions=True)
+
+            names_label = ", ".join(parsed_calls[i][1] for i in run_indices[:3])
+            raw_batch: list[Any] = []
             async for kind, payload in _await_with_heartbeats(
-                execute_tool(t_name, t_args),
+                _run_batch(),
                 agent="Dexter 工具节点",
-                tool=t_name,
-                base_detail=f"正在执行 {t_name}",
+                tool=parsed_calls[run_indices[0]][1],
+                base_detail=f"并发执行 {len(run_indices)} 个工具 ({names_label})",
             ):
                 if kind == "heartbeat":
                     yield payload
                 else:
-                    t_result, gen_ui, ui_action = payload
+                    raw_batch = payload
 
+            for i, res_item in zip(run_indices, raw_batch):
+                if isinstance(res_item, Exception):
+                    batch_results[i] = ({"error": str(res_item)[:250]}, None, None)
+                else:
+                    batch_results[i] = res_item
+
+        for idx_tc, (tc, t_name, t_args, short_circuit) in enumerate(parsed_calls):
+            if short_circuit is not None:
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "name": t_name,
+                        "content": json.dumps(short_circuit, ensure_ascii=False, separators=(",", ":")),
+                    }
+                )
+                continue
+
+            t_result, gen_ui, ui_action = batch_results.get(idx_tc, ({}, None, None))
             scratchpad.log_tool(t_name, t_args, t_result)
 
             yield _sse(
@@ -508,7 +619,7 @@ async def run_dexter_research_stream(
                     "status": "done",
                     "detail": f"{t_name} 返回完成" + (f" (已加载技能 {t_args.get('skill_name')})" if t_name == "load_skill" else ""),
                     "tool_args": t_args,
-                    "tool_result": json.dumps(t_result, ensure_ascii=False, indent=2)[:3500],
+                    "tool_result": json.dumps(t_result, ensure_ascii=False, indent=2)[:3000],
                 },
             )
 
@@ -522,7 +633,7 @@ async def run_dexter_research_stream(
                     "role": "tool",
                     "tool_call_id": tc.id,
                     "name": t_name,
-                    "content": json.dumps(t_result, ensure_ascii=False)[:6500],
+                    "content": json.dumps(t_result, ensure_ascii=False, separators=(",", ":"))[:4200],
                 }
             )
     else:
