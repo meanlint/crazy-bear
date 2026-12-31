@@ -152,12 +152,13 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "get_market_technicals",
-            "description": "获取实时价格、涨跌幅、EMA20/50、VWAP、RSI14、ATR、HV20 与最新新闻。",
+            "description": "获取实时价格（含盘前/盘后报价与市场状态）、涨跌幅、EMA20/50、VWAP、RSI14、ATR、HV20 与最新新闻。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "symbol": {"type": "string"},
-                    "timeframe": {"type": "string", "enum": ["15M", "1H", "1D", "1W"], "default": "1D"},
+                    "timeframe": {"type": "string", "enum": ["5M", "15M", "1H", "1D", "1W"], "default": "1D"},
+                    "include_prepost": {"type": "boolean", "default": True, "description": "分时周期是否包含盘前/盘后 K 线，默认开启"},
                 },
                 "required": ["symbol"],
             },
@@ -463,10 +464,14 @@ async def execute_tool(name: str, args: dict[str, Any]) -> tuple[dict[str, Any],
     if name == "get_market_technicals":
         sym = args.get("symbol", "NVDA").upper()
         tf = args.get("timeframe", "1D")
-        data = await asyncio.to_thread(get_candles, sym, tf)
+        include_prepost = bool(args.get("include_prepost", True))
+        data = await asyncio.to_thread(get_candles, sym, tf, include_prepost)
         news = await asyncio.to_thread(get_news_headlines, sym, 6)
         res = {
             "symbol": sym,
+            "timeframe": tf,
+            "include_prepost": include_prepost,
+            "has_extended_bars": data.get("has_extended_bars", False),
             "quote": data.get("quote"),
             "indicators": data.get("indicators"),
             "recent_news": news,

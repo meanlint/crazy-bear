@@ -40,6 +40,7 @@ interface TerminalState {
   theme: ThemeId;
   activePreset: WorkspacePreset;
   showGexOnChart: boolean;
+  showExtendedHours: boolean;
   gexLevels: GexLevelsOverlay | null;
 
   // Bidirectional AI <-> UI state
@@ -74,6 +75,7 @@ interface TerminalState {
   setTheme: (theme: ThemeId) => void;
   setActivePreset: (preset: WorkspacePreset) => void;
   setShowGexOnChart: (show: boolean) => void;
+  setShowExtendedHours: (show: boolean) => void;
   setGexLevels: (levels: GexLevelsOverlay | null) => void;
   setSyncedOptionLegs: (legs: OptionLeg[] | null) => void;
   setActiveOptionsTab: (tab: "gex" | "surface3d" | "payoff") => void;
@@ -109,6 +111,7 @@ const STORAGE_KEYS = {
   colorMode: "crazybear_color_mode_v1",
   preset: "crazybear_preset_v1",
   theme: "crazybear_theme_v1",
+  extendedHours: "crazybear_ext_hours_v1",
 } as const;
 
 function safeSetStorage(key: string, value: string) {
@@ -136,6 +139,7 @@ export const useTerminalStore = create<TerminalState>((set) => ({
   theme: "obsidian",
   activePreset: "short",
   showGexOnChart: true,
+  showExtendedHours: true,
   gexLevels: null,
 
   syncedOptionLegs: null,
@@ -160,6 +164,7 @@ export const useTerminalStore = create<TerminalState>((set) => ({
       const savedColor = safeGetStorage(STORAGE_KEYS.colorMode);
       const savedPreset = safeGetStorage(STORAGE_KEYS.preset);
       const savedTheme = safeGetStorage(STORAGE_KEYS.theme);
+      const savedExt = safeGetStorage(STORAGE_KEYS.extendedHours);
 
       const nextSymbol = savedSym && /^[A-Z0-9.\-^=]{1,16}$/.test(savedSym) ? savedSym : state.activeSymbol;
       const nextCommodity = savedComm && /^[A-Z]{1,6}$/.test(savedComm) ? savedComm : state.activeCommodity;
@@ -172,6 +177,7 @@ export const useTerminalStore = create<TerminalState>((set) => ({
         savedTheme === "obsidian" || savedTheme === "midnight" || savedTheme === "daylight" || savedTheme === "paper"
           ? savedTheme
           : state.theme;
+      const nextShowExtendedHours = savedExt === "false" ? false : true;
 
       if (typeof document !== "undefined") {
         document.documentElement.setAttribute("data-color-mode", nextColorMode);
@@ -187,6 +193,7 @@ export const useTerminalStore = create<TerminalState>((set) => ({
         colorMode: nextColorMode,
         activePreset: nextPreset,
         theme: nextTheme,
+        showExtendedHours: nextShowExtendedHours,
       };
     }),
 
@@ -235,6 +242,11 @@ export const useTerminalStore = create<TerminalState>((set) => ({
       return { activePreset: preset };
     }),
   setShowGexOnChart: (show) => set({ showGexOnChart: show }),
+  setShowExtendedHours: (show) =>
+    set(() => {
+      safeSetStorage(STORAGE_KEYS.extendedHours, show ? "true" : "false");
+      return { showExtendedHours: show };
+    }),
   setGexLevels: (levels) => set({ gexLevels: levels }),
   setSyncedOptionLegs: (legs) => set({ syncedOptionLegs: legs }),
   setActiveOptionsTab: (tab) => set({ activeOptionsTab: tab }),

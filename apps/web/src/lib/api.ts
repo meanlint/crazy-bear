@@ -32,8 +32,12 @@ export const api = {
     if (params.enrich_options) q.set("enrich_options", "true");
     return apiFetch<any>(`/screener/opportunities?${q.toString()}`);
   },
-  getCandles: (symbol: string, timeframe = "1D") =>
-    apiFetch<any>(`/market/candles/${encodeURIComponent(symbol)}?timeframe=${timeframe}`),
+  getCandles: (symbol: string, timeframe = "1D", includePrepost = true) =>
+    apiFetch<any>(
+      `/market/candles/${encodeURIComponent(symbol)}?timeframe=${timeframe}&include_prepost=${
+        includePrepost ? "true" : "false"
+      }`
+    ),
   getNews: (symbol: string) => apiFetch<{ symbol: string; items: any[] }>(`/market/news/${encodeURIComponent(symbol)}`),
 
   getOptionsIntel: (symbol: string) => apiFetch<any>(`/options/intel/${encodeURIComponent(symbol)}`),

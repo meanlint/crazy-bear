@@ -72,8 +72,8 @@ def api_quote(symbol: str) -> dict[str, Any]:
 
 
 @app.get("/api/market/candles/{symbol}")
-def api_candles(symbol: str, timeframe: str = "1D") -> dict[str, Any]:
-    return get_candles(symbol, timeframe)
+def api_candles(symbol: str, timeframe: str = "1D", include_prepost: bool = True) -> dict[str, Any]:
+    return get_candles(symbol, timeframe, include_prepost=include_prepost)
 
 
 @app.get("/api/market/news/{symbol}")

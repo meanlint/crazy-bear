@@ -11,13 +11,51 @@ import {
   type IChartApi,
   type ISeriesApi,
 } from "lightweight-charts";
-import { Layers, Loader2, ShieldAlert, Swords, TrendingUp } from "lucide-react";
+import { Clock, Layers, Loader2, ShieldAlert, Swords, TrendingUp } from "lucide-react";
 import { api } from "@/lib/api";
 import { fmtCompact, fmtPct, getPalette, signBadgeClass, signColorClass } from "@/lib/format";
 import { getChartThemeTokens } from "@/lib/theme";
 import { useTerminalStore } from "@/store/terminalStore";
 
-const TIMEFRAMES = ["15M", "1H", "1D", "1W"] as const;
+const TIMEFRAMES = ["5M", "15M", "1H", "1D", "1W"] as const;
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return hex;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function getMarketStateBadge(state?: string) {
+  switch (state) {
+    case "PRE":
+      return {
+        label: "盘前",
+        dot: "bg-amber-400 animate-pulse",
+        cls: "bg-amber-500/15 text-amber-300 border-amber-500/35",
+      };
+    case "REGULAR":
+      return {
+        label: "盘中",
+        dot: "bg-emerald-400 animate-pulse",
+        cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/35",
+      };
+    case "POST":
+      return {
+        label: "盘后",
+        dot: "bg-violet-400 animate-pulse",
+        cls: "bg-violet-500/15 text-violet-300 border-violet-500/35",
+      };
+    default:
+      return {
+        label: "休市",
+        dot: "bg-slate-400",
+        cls: "bg-slate-800/70 text-slate-400 border-slate-700/80",
+      };
+  }
+}
 
 export function ChartPanel() {
   const {
@@ -26,6 +64,8 @@ export function ChartPanel() {
     theme,
     showGexOnChart,
     setShowGexOnChart,
+    showExtendedHours,
+    setShowExtendedHours,
     gexLevels,
     dispatchCopilotPrompt,
   } = useTerminalStore();
@@ -45,7 +85,7 @@ export function ChartPanel() {
     setLoading(true);
     setError(null);
     api
-      .getCandles(activeSymbol, timeframe)
+      .getCandles(activeSymbol, timeframe, showExtendedHours)
       .then((res) => {
         if (!active) return;
         setData(res);
@@ -60,7 +100,7 @@ export function ChartPanel() {
     return () => {
       active = false;
     };
-  }, [activeSymbol, timeframe]);
+  }, [activeSymbol, timeframe, showExtendedHours]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -104,7 +144,28 @@ export function ChartPanel() {
       wickUpColor: pal.upHex,
       wickDownColor: pal.downHex,
     });
-    candleSeries.setData(data.candles);
+    const extUpBody = hexToRgba(pal.upHex, 0.42);
+    const extDownBody = hexToRgba(pal.downHex, 0.42);
+    const extUpWick = hexToRgba(pal.upHex, 0.72);
+    const extDownWick = hexToRgba(pal.downHex, 0.72);
+    candleSeries.setData(
+      data.candles.map((c: any) => {
+        const isExt = c.session === "pre" || c.session === "post";
+        if (!isExt) {
+          return { time: c.time, open: c.open, high: c.high, low: c.low, close: c.close };
+        }
+        const isUp = c.close >= c.open;
+        return {
+          time: c.time,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+          color: isUp ? extUpBody : extDownBody,
+          wickColor: isUp ? extUpWick : extDownWick,
+        };
+      })
+    );
 
     // Volume histogram at bottom
     const volSeries = chart.addSeries(HistogramSeries, {
@@ -118,7 +179,12 @@ export function ChartPanel() {
       (data.volume || []).map((v: any) => ({
         time: v.time,
         value: v.value,
-        color: v.isUp ? pal.upSoft : pal.downSoft,
+        color:
+          v.session === "pre" || v.session === "post"
+            ? "rgba(245, 158, 11, 0.22)"
+            : v.isUp
+              ? pal.upSoft
+              : pal.downSoft,
       }))
     );
 
@@ -149,6 +215,19 @@ export function ChartPanel() {
         lastValueVisible: false,
       });
       vwap.setData(data.vwap);
+    }
+
+    // Overlay live Pre/Post-Market price line on daily/weekly charts when extended hours is enabled
+    const ext = data.quote?.extended_hours;
+    if (showExtendedHours && !data.is_intraday && ext && ext.price > 0) {
+      candleSeries.createPriceLine({
+        price: ext.price,
+        color: "#f59e0b",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: `${ext.label} $${Number(ext.price).toFixed(2)} (${fmtPct(ext.change_pct)})`,
+      });
     }
 
     // Overlay Dealer GEX Walls & Zero-Gamma Flip directly on the price canvas!
@@ -205,10 +284,12 @@ export function ChartPanel() {
       chart.remove();
       chartRef.current = null;
     };
-  }, [data, colorMode, theme, showEma, showVwap, showGexOnChart, gexLevels, activeSymbol]);
+  }, [data, colorMode, theme, showEma, showVwap, showGexOnChart, showExtendedHours, gexLevels, activeSymbol]);
 
   const quote = data?.quote;
   const ind = data?.indicators;
+  const extQuote = showExtendedHours ? quote?.extended_hours : null;
+  const marketBadge = quote?.market_state ? getMarketStateBadge(quote.market_state) : null;
 
   return (
     <div className="h-full w-full flex flex-col bg-[#0b1019] overflow-hidden">
@@ -225,19 +306,48 @@ export function ChartPanel() {
           </div>
 
           {quote && (
-            <div className="flex items-baseline gap-2">
-              <span className="font-mono-num text-[16px] font-bold text-slate-100">
-                ${quote.price?.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
-              <span
-                className={`font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded border ${signBadgeClass(
-                  quote.change_pct,
-                  colorMode
-                )}`}
-              >
-                {quote.change >= 0 ? "+" : ""}
-                {quote.change?.toFixed(2)} ({fmtPct(quote.change_pct)})
-              </span>
+            <div className="flex items-center flex-wrap gap-2">
+              <div className="flex items-baseline gap-2">
+                <span className="font-mono-num text-[16px] font-bold text-slate-100">
+                  ${quote.price?.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+                <span
+                  className={`font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded border ${signBadgeClass(
+                    quote.change_pct,
+                    colorMode
+                  )}`}
+                >
+                  {quote.change >= 0 ? "+" : ""}
+                  {quote.change?.toFixed(2)} ({fmtPct(quote.change_pct)})
+                </span>
+              </div>
+
+              {marketBadge && (
+                <span
+                  className={`inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded border ${marketBadge.cls}`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${marketBadge.dot}`} />
+                  {marketBadge.label}
+                </span>
+              )}
+
+              {extQuote && (
+                <div
+                  className="inline-flex items-baseline gap-1.5 px-2 py-0.5 rounded border border-amber-500/35 bg-amber-500/10 font-mono-num text-[11px]"
+                  title="盘前/盘后最新成交价及相对常规收盘价涨跌幅"
+                >
+                  <span className="text-[10px] font-sans font-semibold text-amber-300">
+                    {extQuote.label}
+                  </span>
+                  <span className="font-bold text-slate-100">
+                    ${Number(extQuote.price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                  <span className={`font-semibold ${signColorClass(extQuote.change_pct, colorMode)}`}>
+                    {extQuote.change >= 0 ? "+" : ""}
+                    {Number(extQuote.change).toFixed(2)} ({fmtPct(extQuote.change_pct)})
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -261,6 +371,18 @@ export function ChartPanel() {
           </div>
 
           {/* Indicator Toggles */}
+          <button
+            onClick={() => setShowExtendedHours(!showExtendedHours)}
+            className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] border transition-colors cursor-pointer ${
+              showExtendedHours
+                ? "bg-amber-500/15 border-amber-500/45 text-amber-300"
+                : "bg-slate-900 border-slate-800 text-slate-500"
+            }`}
+            title="默认开启：显示盘前/盘后实时报价；5M/15M/1H 分时图加载盘前盘后 K 线（半透明区分），日线/周线叠加盘前盘后现价线"
+          >
+            <Clock className="w-3 h-3" />
+            盘前盘后
+          </button>
           <button
             onClick={() => setShowEma(!showEma)}
             className={`px-2 py-0.5 rounded text-[10.5px] border transition-colors cursor-pointer ${
@@ -361,6 +483,12 @@ export function ChartPanel() {
           <span className="text-slate-500">
             Vol <strong className="text-slate-200">{fmtCompact(quote?.volume)}</strong>
           </span>
+          {showExtendedHours && data?.has_extended_bars && (
+            <span className="text-amber-300/90 flex items-center gap-1">
+              <Clock className="w-3 h-3" />
+              ETH 盘前盘后 ({data.extended_bar_count}根)
+            </span>
+          )}
         </div>
 
         {gexLevels && showGexOnChart && (
