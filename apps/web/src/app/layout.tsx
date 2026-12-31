@@ -25,8 +25,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-CN" className={`${inter.variable} ${jetbrainsMono.variable} dark`}>
-      <body className="bg-[#06090f] text-[#edf2fa] antialiased selection:bg-sky-500/30 selection:text-sky-100">
+    <html lang="zh-CN" className={`${inter.variable} ${jetbrainsMono.variable} dark`} suppressHydrationWarning>
+      <body
+        className="bg-[#06090f] text-[#edf2fa] antialiased selection:bg-sky-500/30 selection:text-sky-100"
+        suppressHydrationWarning
+      >
         {children}
       </body>
     </html>
